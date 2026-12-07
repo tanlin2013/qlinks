@@ -6,10 +6,7 @@ import numpy as np
 import numpy.typing as npt
 import scipy.sparse as scipy_sparse
 
-from qlinks.open_system._subspace import (
-    _nullspace_basis_by_gram,
-    _orthonormal_column_basis,
-)
+from qlinks.open_system._subspace import _nullspace_basis
 
 
 def _monitor_hamiltonian_leakage_norms(
@@ -181,54 +178,29 @@ def _largest_h_invariant_subspace_inside_leakage_kernel(
     bad_block: np.ndarray,
     tolerance: float,
 ) -> np.ndarray:
-    """Return bad-coordinate vectors in ``ker(leakage)`` invariant under ``bad_block``.
+    """Intersect each eigenspace of the Hermitian block with ker(leakage).
 
-    The direct Krylov certificate stacks ``leakage @ bad_block**n`` for every
-    ``n`` and then computes one large dense nullspace.  That is fragile for the
-    triangular-QDM production cases: the stacked matrix is very tall and can
-    trigger LAPACK ``SVD did not converge`` failures.  This computes the same
-    largest invariant subspace by fixed-point intersections,
-
-    ``S <- {x in S : bad_block @ x in S}``, starting from ``S = ker(leakage)``.
-
-    Each nullspace problem has only ``bad_dimension`` rows and the current
-    subspace dimension columns, so the dense linear algebra remains bounded by
-    the selected jump set rather than by the full Krylov stack.
+    A Hermitian-invariant subspace splits into its energy components. Repeated
+    leakage nullspaces can instead accumulate roundoff until real spectators
+    disappear. Resolve degeneracies before testing leakage, since arbitrary
+    eigenvectors in a degenerate block need not be dark individually.
     """
-    bad_dimension = int(bad_block.shape[0])
-    if bad_dimension == 0:
-        return np.zeros((0, 0), dtype=np.complex128)
-
     if not np.all(np.isfinite(leakage)) or not np.all(np.isfinite(bad_block)):
         raise ValueError("H-invariant kernel diagnostic received non-finite matrix entries.")
 
-    current = _nullspace_basis_by_gram(leakage, tolerance=tolerance)
-    current = _orthonormal_column_basis(current, tolerance=tolerance)
-    if current.shape[1] == 0:
-        return np.zeros((bad_dimension, 0), dtype=np.complex128)
-
-    for _iteration in range(bad_dimension):
-        image = bad_block @ current
-        projected = current @ (current.conj().T @ image)
-        escape = image - projected
-        if float(np.linalg.norm(escape)) <= tolerance:
-            return current.astype(np.complex128, copy=False)
-
-        surviving_coordinates = _nullspace_basis_by_gram(
-            escape,
-            tolerance=tolerance,
-        )
-        if surviving_coordinates.shape[1] == 0:
-            return np.zeros((bad_dimension, 0), dtype=np.complex128)
-
-        next_current = current @ surviving_coordinates
-        next_current = _orthonormal_column_basis(next_current, tolerance=tolerance)
-        if next_current.shape[1] == 0:
-            return np.zeros((bad_dimension, 0), dtype=np.complex128)
-
-        if next_current.shape[1] == current.shape[1]:
-            current = next_current
-            continue
-        current = next_current
-
-    return current.astype(np.complex128, copy=False)
+    energies, vectors = np.linalg.eigh(bad_block)
+    images = leakage @ vectors
+    pieces = []
+    start = 0
+    while start < len(energies):
+        # Bound the width of the entire group, even for chains of close levels.
+        stop = start + 1
+        while stop < len(energies) and energies[stop] - energies[start] <= tolerance:
+            stop += 1
+        coefficients = _nullspace_basis(images[:, start:stop], tolerance=tolerance)
+        if coefficients.shape[1]:
+            pieces.append(vectors[:, start:stop] @ coefficients)
+        start = stop
+    if not pieces:
+        return np.empty((len(energies), 0), dtype=np.complex128)
+    return np.column_stack(pieces)
