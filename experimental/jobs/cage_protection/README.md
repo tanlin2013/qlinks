@@ -77,9 +77,11 @@ All scaling comparisons fix the width.
   entanglement breaking and an upper bound of 1/2 on decoded Bell overlap.
 - `obstructions.csv` compares the direct no-inflow calculation, adjoint span and energy
   blocks. `witnesses.npz` includes integer W, pivot rows, 10H, sqrt(2)J and spectators.
-  Exact ranks give lower bounds in the target complement. A positive bound excludes global
-  attraction even when the pulse recovers some population. Tolerances much smaller than
-  the tested sweep can lose numerical rank near a degenerate energy.
+  `exact_lower_bound` counts dark spectators. `exact_obstruction_dimension` also
+  counts the remaining invariant directions, which can carry nonzero jumps.
+  For the four native 4×4 targets the numerical ranks must agree with both
+  bounds on adjoint reachability described below. A positive obstruction
+  excludes global attraction even when the pulse recovers some population.
 - `passive.csv`, `ongoing_noise.csv`, `active.csv`, `link_potential.csv` and the spin tables
   track unconditioned populations. Pulse recovery divides by initial loss. Driven loss
   divides by the loss for the same drive at zero monitoring when nonzero.
@@ -93,3 +95,29 @@ All scaling comparisons fix the width.
   dF/dt ≤ 2 ε ‖V‖ √F, so omitted return is at most p min(1,(ε t ‖V‖)²).
   The interval excludes floating-point error. At 12×4 this bound replaces trajectory
   sampling. No density matrix is built at that size.
+
+## Checking the obstruction dimension
+
+A small closure residual establishes invariance to numerical precision. It does
+not establish maximality. In particular, long sequences of leakage nullspaces
+and adjoint powers can amplify roundoff and agree on the wrong dimension.
+For earlier runs with algorithm `no_inflow_dark_deflation_fixed_point_v2`,
+retain the integer dark bounds and repeat the four small targets with
+`--profile server --only obstruction`. Other stages can be reused.
+
+The forward calculation resolves the Hamiltonian inside the no-inflow space.
+It locks a candidate block only after checking the jumps and the no-click
+generator G in the original sector. The remaining iteration still allows
+states that are invariant under G without being invariant under H.
+The independent adjoint calculation includes the original generators and
+short propagators exp(t G†). Each propagator preserves every G†-invariant
+space by Cayley–Hamilton.
+
+The exact check uses T = 10H and C = √2 J. It generates the adjoint span
+of the signed target columns under Cᵀ and 20 G† = 2iT − 5 CᵀC modulo 65537
+with i mapped to 256. This gives a lower bound on its complex dimension.
+On the square, integer elimination checks that the target and the T-orbit
+of its single bright direction form a closed upper bound. On the honeycomb,
+the complement of the certified dark spectators supplies the upper bound.
+The job fails if the bounds differ or if either numerical dimension disagrees.
+The generic floating-point diagnostic alone does not provide this exact proof.
