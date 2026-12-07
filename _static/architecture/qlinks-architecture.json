@@ -1,6 +1,6 @@
 {
   "boundary_violations": [],
-  "git_commit": "772caba91cb5",
+  "git_commit": "52e3dfe7575a",
   "implementation_import_time_module_cycles": [],
   "import_time_module_cycles": [],
   "import_time_package_cycles": [],
@@ -3537,6 +3537,14 @@
       "eager_weight": 1,
       "local_weight": 0,
       "source": "qlinks.open_system.diagnostics.attractive",
+      "target": "qlinks.open_system.diagnostics._linalg",
+      "type_checking_weight": 0,
+      "weight": 1
+    },
+    {
+      "eager_weight": 1,
+      "local_weight": 0,
+      "source": "qlinks.open_system.diagnostics.attractive",
       "target": "qlinks.open_system.diagnostics.dark",
       "type_checking_weight": 0,
       "weight": 1
@@ -6568,12 +6576,12 @@
       "path": "qlinks/open_system/diagnostics/_formatting.py"
     },
     {
-      "fan_in": 3,
+      "fan_in": 4,
       "fan_out": 1,
       "in_import_cycle": false,
       "in_static_cycle": false,
-      "incoming_imports": 3,
-      "lines": 234,
+      "incoming_imports": 4,
+      "lines": 206,
       "module": "qlinks.open_system.diagnostics._linalg",
       "outgoing_imports": 1,
       "package": "qlinks.open_system",
@@ -6593,13 +6601,13 @@
     },
     {
       "fan_in": 1,
-      "fan_out": 2,
+      "fan_out": 3,
       "in_import_cycle": false,
       "in_static_cycle": false,
       "incoming_imports": 1,
-      "lines": 295,
+      "lines": 337,
       "module": "qlinks.open_system.diagnostics.attractive",
-      "outgoing_imports": 2,
+      "outgoing_imports": 3,
       "package": "qlinks.open_system",
       "path": "qlinks/open_system/diagnostics/attractive.py"
     },
@@ -7714,7 +7722,7 @@
       "files": 30,
       "in_cycle": false,
       "incoming_imports": 0,
-      "lines": 24099,
+      "lines": 24113,
       "outgoing_imports": 34,
       "package": "qlinks.open_system"
     },
@@ -7767,8 +7775,8 @@
     "implementation_import_time_module_cycle_components": 0,
     "import_time_module_cycle_components": 0,
     "import_time_package_cycle_components": 0,
-    "internal_edges": 625,
-    "lines": 100089,
+    "internal_edges": 626,
+    "lines": 100103,
     "modules": 193,
     "package_edges": 48,
     "packages": 19,

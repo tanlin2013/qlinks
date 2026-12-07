@@ -396,9 +396,12 @@
     <span class="n">_orthonormal_column_basis</span><span class="p">,</span>
     <span class="n">_orthonormal_target_state_matrix</span><span class="p">,</span>
 <span class="p">)</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">qlinks.open_system.diagnostics.dark</span><span class="w"> </span><span class="kn">import</span> <span class="n">diagnose_common_kernel_h_invariant_sector</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">qlinks.open_system.diagnostics._linalg</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">_largest_h_invariant_subspace_inside_leakage_kernel</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">qlinks.open_system.diagnostics.dark</span><span class="w"> </span><span class="kn">import</span> <span class="n">bad_h_invariant_common_kernel_basis</span>
 
-<span class="n">_ATTRACTIVE_SUBSPACE_ALGORITHM</span> <span class="o">=</span> <span class="s2">&quot;no_inflow_common_invariant_fixed_point_v1&quot;</span>
+<span class="n">_ATTRACTIVE_SUBSPACE_ALGORITHM</span> <span class="o">=</span> <span class="s2">&quot;no_inflow_dark_deflation_fixed_point_v2&quot;</span>
 
 
 <div class="viewcode-block" id="AttractiveSubspaceDiagnostics">
@@ -529,19 +532,33 @@
     <span class="n">initial_basis</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">,</span>
     <span class="n">operators</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="n">sp</span><span class="o">.</span><span class="n">csr_array</span><span class="p">,</span> <span class="o">...</span><span class="p">],</span>
     <span class="n">tolerance</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span>
+    <span class="n">locked</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">,</span>
 <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">,</span> <span class="nb">int</span><span class="p">]:</span>
-    <span class="n">basis</span> <span class="o">=</span> <span class="n">_orthonormal_column_basis</span><span class="p">(</span><span class="n">initial_basis</span><span class="p">,</span> <span class="n">tolerance</span><span class="o">=</span><span class="n">tolerance</span><span class="p">)</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;Keep verified invariant columns throughout the no-inflow iteration.</span>
+
+<span class="sd">    If S is invariant and lies in N, each iterate has form S + B. Only B</span>
+<span class="sd">    needs testing, but transitions from B into S are allowed. Recomputing</span>
+<span class="sd">    ker(leakage) on the full space at each step can amplify floating-point</span>
+<span class="sd">    errors and eventually discard even exact dark spectators.</span>
+<span class="sd">    &quot;&quot;&quot;</span>
+    <span class="n">basis</span> <span class="o">=</span> <span class="n">initial_basis</span>
+    <span class="k">if</span> <span class="n">locked</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]:</span>
+        <span class="n">free</span> <span class="o">=</span> <span class="n">_nullspace_basis</span><span class="p">(</span><span class="n">locked</span><span class="o">.</span><span class="n">conj</span><span class="p">()</span><span class="o">.</span><span class="n">T</span> <span class="o">@</span> <span class="n">basis</span><span class="p">,</span> <span class="n">tolerance</span><span class="o">=</span><span class="n">tolerance</span><span class="p">)</span>
+        <span class="n">basis</span> <span class="o">=</span> <span class="n">basis</span> <span class="o">@</span> <span class="n">free</span>
     <span class="n">iterations</span> <span class="o">=</span> <span class="mi">0</span>
     <span class="k">while</span> <span class="n">basis</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
         <span class="n">leakage_blocks</span> <span class="o">=</span> <span class="p">[</span><span class="n">_subspace_leakage</span><span class="p">(</span><span class="n">operator</span><span class="p">,</span> <span class="n">basis</span><span class="p">)</span> <span class="k">for</span> <span class="n">operator</span> <span class="ow">in</span> <span class="n">operators</span><span class="p">]</span>
+        <span class="k">if</span> <span class="n">locked</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]:</span>
+            <span class="k">for</span> <span class="n">block</span> <span class="ow">in</span> <span class="n">leakage_blocks</span><span class="p">:</span>
+                <span class="n">block</span> <span class="o">-=</span> <span class="n">locked</span> <span class="o">@</span> <span class="p">(</span><span class="n">locked</span><span class="o">.</span><span class="n">conj</span><span class="p">()</span><span class="o">.</span><span class="n">T</span> <span class="o">@</span> <span class="n">block</span><span class="p">)</span>
         <span class="n">stacked</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">vstack</span><span class="p">(</span><span class="n">leakage_blocks</span><span class="p">)</span>
         <span class="n">coefficients</span> <span class="o">=</span> <span class="n">_nullspace_basis</span><span class="p">(</span><span class="n">stacked</span><span class="p">,</span> <span class="n">tolerance</span><span class="o">=</span><span class="n">tolerance</span><span class="p">)</span>
         <span class="n">next_basis</span> <span class="o">=</span> <span class="n">_orthonormal_column_basis</span><span class="p">(</span><span class="n">basis</span> <span class="o">@</span> <span class="n">coefficients</span><span class="p">,</span> <span class="n">tolerance</span><span class="o">=</span><span class="n">tolerance</span><span class="p">)</span>
         <span class="n">iterations</span> <span class="o">+=</span> <span class="mi">1</span>
         <span class="k">if</span> <span class="n">next_basis</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">==</span> <span class="n">basis</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]:</span>
-            <span class="k">return</span> <span class="n">next_basis</span><span class="p">,</span> <span class="n">iterations</span>
+            <span class="k">break</span>
         <span class="n">basis</span> <span class="o">=</span> <span class="n">next_basis</span>
-    <span class="k">return</span> <span class="n">basis</span><span class="p">,</span> <span class="n">iterations</span>
+    <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">column_stack</span><span class="p">((</span><span class="n">locked</span><span class="p">,</span> <span class="n">basis</span><span class="p">)),</span> <span class="n">iterations</span>
 
 
 <div class="viewcode-block" id="diagnose_attractive_subspace">
@@ -626,10 +643,44 @@
         <span class="n">rate_operator</span> <span class="o">=</span> <span class="n">rate_operator</span> <span class="o">+</span> <span class="n">jump</span><span class="o">.</span><span class="n">conj</span><span class="p">()</span><span class="o">.</span><span class="n">T</span> <span class="o">@</span> <span class="n">jump</span>
     <span class="n">no_jump_generator</span> <span class="o">=</span> <span class="p">((</span><span class="o">-</span><span class="mf">1.0</span><span class="n">j</span><span class="p">)</span> <span class="o">*</span> <span class="n">hamiltonian_sparse</span> <span class="o">-</span> <span class="mf">0.5</span> <span class="o">*</span> <span class="n">rate_operator</span><span class="p">)</span><span class="o">.</span><span class="n">tocsr</span><span class="p">()</span>
     <span class="n">invariant_operators</span> <span class="o">=</span> <span class="p">(</span><span class="o">*</span><span class="n">jump_matrices</span><span class="p">,</span> <span class="n">no_jump_generator</span><span class="p">)</span>
+    <span class="n">dark_basis</span> <span class="o">=</span> <span class="n">bad_h_invariant_common_kernel_basis</span><span class="p">(</span>
+        <span class="n">hamiltonian</span><span class="o">=</span><span class="n">hamiltonian_sparse</span><span class="p">,</span>
+        <span class="n">jumps</span><span class="o">=</span><span class="n">jump_matrices</span><span class="p">,</span>
+        <span class="n">target_states</span><span class="o">=</span><span class="n">target</span><span class="p">,</span>
+        <span class="n">kernel_tolerance</span><span class="o">=</span><span class="n">tolerance</span><span class="p">,</span>
+    <span class="p">)</span>
+    <span class="n">target_hamiltonian_invariant</span> <span class="o">=</span> <span class="n">h_target_residual</span> <span class="o">&lt;=</span> <span class="n">tolerance</span>
+    <span class="n">target_dark</span> <span class="o">=</span> <span class="n">max_jump_darkness</span> <span class="o">&lt;=</span> <span class="n">tolerance</span>
+    <span class="n">locked</span> <span class="o">=</span> <span class="n">dark_basis</span><span class="p">[:,</span> <span class="p">:</span><span class="mi">0</span><span class="p">]</span>
+    <span class="k">if</span> <span class="n">target_hamiltonian_invariant</span> <span class="ow">and</span> <span class="n">target_dark</span> <span class="ow">and</span> <span class="n">dark_basis</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]:</span>
+        <span class="c1"># The kernel prefilter uses J†J. Recheck actual amplitudes, target</span>
+        <span class="c1"># orthogonality and invariance in the original Hilbert space.</span>
+        <span class="n">residual</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span>
+            <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">norm</span><span class="p">(</span><span class="n">dark_basis</span> <span class="o">-</span> <span class="n">no_inflow_basis</span> <span class="o">@</span> <span class="p">(</span><span class="n">no_inflow_basis</span><span class="o">.</span><span class="n">conj</span><span class="p">()</span><span class="o">.</span><span class="n">T</span> <span class="o">@</span> <span class="n">dark_basis</span><span class="p">)),</span>
+            <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">norm</span><span class="p">(</span><span class="n">_subspace_leakage</span><span class="p">(</span><span class="n">no_jump_generator</span><span class="p">,</span> <span class="n">dark_basis</span><span class="p">)),</span>
+            <span class="o">*</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">norm</span><span class="p">(</span><span class="n">jump</span> <span class="o">@</span> <span class="n">dark_basis</span><span class="p">)</span> <span class="k">for</span> <span class="n">jump</span> <span class="ow">in</span> <span class="n">jump_matrices</span><span class="p">),</span>
+        <span class="p">)</span>
+        <span class="k">if</span> <span class="n">residual</span> <span class="o">&lt;=</span> <span class="n">tolerance</span><span class="p">:</span>
+            <span class="n">locked</span> <span class="o">=</span> <span class="n">dark_basis</span>
+        <span class="k">elif</span> <span class="n">no_inflow_basis</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]:</span>
+            <span class="c1"># Resolve an inconclusive rate-kernel estimate in the larger</span>
+            <span class="c1"># no-inflow space using actual jump amplitudes. Otherwise a</span>
+            <span class="c1"># single weak but nonzero jump can hide unrelated spectators.</span>
+            <span class="n">block</span> <span class="o">=</span> <span class="n">no_inflow_basis</span><span class="o">.</span><span class="n">conj</span><span class="p">()</span><span class="o">.</span><span class="n">T</span> <span class="o">@</span> <span class="p">(</span><span class="n">hamiltonian_sparse</span> <span class="o">@</span> <span class="n">no_inflow_basis</span><span class="p">)</span>
+            <span class="n">leakage</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">vstack</span><span class="p">(</span>
+                <span class="p">[</span>
+                    <span class="n">_subspace_leakage</span><span class="p">(</span><span class="n">hamiltonian_sparse</span><span class="p">,</span> <span class="n">no_inflow_basis</span><span class="p">),</span>
+                    <span class="o">*</span><span class="p">(</span><span class="n">jump</span> <span class="o">@</span> <span class="n">no_inflow_basis</span> <span class="k">for</span> <span class="n">jump</span> <span class="ow">in</span> <span class="n">jump_matrices</span><span class="p">),</span>
+                <span class="p">]</span>
+            <span class="p">)</span>
+            <span class="n">locked</span> <span class="o">=</span> <span class="n">no_inflow_basis</span> <span class="o">@</span> <span class="n">_largest_h_invariant_subspace_inside_leakage_kernel</span><span class="p">(</span>
+                <span class="n">leakage</span><span class="o">=</span><span class="n">leakage</span><span class="p">,</span> <span class="n">bad_block</span><span class="o">=</span><span class="mf">0.5</span> <span class="o">*</span> <span class="p">(</span><span class="n">block</span> <span class="o">+</span> <span class="n">block</span><span class="o">.</span><span class="n">conj</span><span class="p">()</span><span class="o">.</span><span class="n">T</span><span class="p">),</span> <span class="n">tolerance</span><span class="o">=</span><span class="n">tolerance</span>
+            <span class="p">)</span>
     <span class="n">obstruction_basis</span><span class="p">,</span> <span class="n">iterations</span> <span class="o">=</span> <span class="n">_largest_common_invariant_subspace</span><span class="p">(</span>
         <span class="n">initial_basis</span><span class="o">=</span><span class="n">no_inflow_basis</span><span class="p">,</span>
         <span class="n">operators</span><span class="o">=</span><span class="n">invariant_operators</span><span class="p">,</span>
         <span class="n">tolerance</span><span class="o">=</span><span class="n">tolerance</span><span class="p">,</span>
+        <span class="n">locked</span><span class="o">=</span><span class="n">locked</span><span class="p">,</span>
     <span class="p">)</span>
 
     <span class="n">jump_invariance_residuals</span> <span class="o">=</span> <span class="nb">tuple</span><span class="p">(</span>
@@ -645,15 +696,6 @@
         <span class="n">dim</span><span class="o">=</span><span class="n">dim</span><span class="p">,</span>
         <span class="n">tolerance</span><span class="o">=</span><span class="n">tolerance</span><span class="p">,</span>
     <span class="p">)</span>
-    <span class="n">old_report</span> <span class="o">=</span> <span class="n">diagnose_common_kernel_h_invariant_sector</span><span class="p">(</span>
-        <span class="n">hamiltonian</span><span class="o">=</span><span class="n">hamiltonian_sparse</span><span class="p">,</span>
-        <span class="n">jumps</span><span class="o">=</span><span class="n">jump_matrices</span><span class="p">,</span>
-        <span class="n">target_states</span><span class="o">=</span><span class="n">target</span><span class="p">,</span>
-        <span class="n">kernel_tolerance</span><span class="o">=</span><span class="n">tolerance</span><span class="p">,</span>
-    <span class="p">)</span>
-
-    <span class="n">target_hamiltonian_invariant</span> <span class="o">=</span> <span class="n">h_target_residual</span> <span class="o">&lt;=</span> <span class="n">tolerance</span>
-    <span class="n">target_dark</span> <span class="o">=</span> <span class="n">max_jump_darkness</span> <span class="o">&lt;=</span> <span class="n">tolerance</span>
     <span class="n">obstruction_free</span> <span class="o">=</span> <span class="n">obstruction_basis</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">==</span> <span class="mi">0</span>
     <span class="n">certified</span> <span class="o">=</span> <span class="n">target_hamiltonian_invariant</span> <span class="ow">and</span> <span class="n">target_dark</span> <span class="ow">and</span> <span class="n">obstruction_free</span>
 
@@ -675,7 +717,7 @@
         <span class="n">no_jump_generator_invariance_residual</span><span class="o">=</span><span class="n">generator_residual</span><span class="p">,</span>
         <span class="n">max_invariant_obstruction_residual</span><span class="o">=</span><span class="n">max_obstruction_residual</span><span class="p">,</span>
         <span class="n">common_jump_kernel_dimension</span><span class="o">=</span><span class="nb">int</span><span class="p">(</span><span class="n">common_kernel</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]),</span>
-        <span class="n">old_h_invariant_kernel_dimension</span><span class="o">=</span><span class="nb">int</span><span class="p">(</span><span class="n">old_report</span><span class="o">.</span><span class="n">bad_h_invariant_kernel_dimension</span><span class="p">),</span>
+        <span class="n">old_h_invariant_kernel_dimension</span><span class="o">=</span><span class="nb">int</span><span class="p">(</span><span class="n">dark_basis</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]),</span>
         <span class="n">target_hamiltonian_invariant</span><span class="o">=</span><span class="n">target_hamiltonian_invariant</span><span class="p">,</span>
         <span class="n">target_dark</span><span class="o">=</span><span class="n">target_dark</span><span class="p">,</span>
         <span class="n">obstruction_free</span><span class="o">=</span><span class="n">obstruction_free</span><span class="p">,</span>
