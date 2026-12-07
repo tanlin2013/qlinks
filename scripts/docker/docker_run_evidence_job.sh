@@ -8,9 +8,10 @@ IMAGE_NAME="${QLINKS_DOCKER_IMAGE:-tanlin2013/qlinks:notebook}"
 JOB_NAME="${1:-}"
 if [[ -z "${JOB_NAME}" ]]; then
     cat >&2 <<'USAGE'
-Usage: scripts/docker/docker_run_evidence_job.sh spin1|qdm|jump_bridge_p0|jump_bridge_liouvillian [job-script-args...]
+Usage: scripts/docker/docker_run_evidence_job.sh spin1|qdm|jump_bridge_p0|jump_bridge_liouvillian|cage_protection [job-script-args...]
 
 Examples:
+  scripts/docker/docker_run_evidence_job.sh cage_protection --profile server
   scripts/docker/docker_run_evidence_job.sh spin1 --profile known
   QLINKS_NUM_THREADS=16 QLINKS_DOCKER_MEMORY_LIMIT=400g \
     scripts/docker/docker_run_evidence_job.sh qdm --profile production --stage compute \
@@ -72,6 +73,10 @@ case "${JOB_NAME}" in
         JOB_SLUG="square_qdm_draft_evidence"
         JOB_SCRIPT="experimental/jobs/run_square_qdm_draft_evidence.py"
         ;;
+    cage_protection)
+        JOB_SLUG="cage_protection"
+        JOB_SCRIPT="experimental/jobs/run_cage_protection.py"
+        ;;
     jump_bridge_p0|jump_p0)
         JOB_SLUG="jump_bridge_p0"
         JOB_SCRIPT="experimental/jobs/run_jump_bridge_p0.py"
@@ -82,7 +87,7 @@ case "${JOB_NAME}" in
         ;;
     *)
         echo "Unknown evidence job: ${JOB_NAME}" >&2
-        echo "Expected one of: spin1, qdm, jump_bridge_p0, jump_bridge_liouvillian" >&2
+        echo "Expected one of: spin1, qdm, jump_bridge_p0, jump_bridge_liouvillian, cage_protection" >&2
         exit 2
         ;;
 esac
@@ -344,6 +349,11 @@ case "${STAGE}" in
         ;;
 esac
 
+if [[ "${JOB_NAME}" == "cage_protection" && "${STAGE}" == "render" ]]; then
+    echo "Use --stage all for protection figures, or render the saved tables with plot.py." >&2
+    exit 2
+fi
+
 if [[ "${JOB_NAME}" == jump_bridge* || "${JOB_NAME}" == "jump_p0" || "${JOB_NAME}" == "jump_spectrum" ]]; then
     if [[ "${STAGE}" == "render" ]]; then
         echo "jump_bridge is a numerical spectrum job and does not support --stage render" >&2
@@ -428,6 +438,14 @@ if [[ -n "${SHM_SIZE}" ]]; then
 fi
 
 PASSTHROUGH_ENV_ARGS=()
+if [[ "${JOB_NAME}" == "cage_protection" ]]; then
+    # The slim Python image does not ship git. Identify the bind-mounted source.
+    PASSTHROUGH_ENV_ARGS+=(
+        --env "QLINKS_SOURCE_COMMIT=$(git -C "${REPO_ROOT}" rev-parse HEAD)"
+        --env "QLINKS_SOURCE_DIRTY=$(git -C "${REPO_ROOT}" status --porcelain -- qlinks experimental/jobs scripts/docker | wc -l)"
+        --env "QLINKS_IMAGE=${IMAGE_NAME}"
+    )
+fi
 for env_name in \
     QLINKS_EVIDENCE_PROFILE \
     QLINKS_EVIDENCE_FIGURE_FORMATS \
@@ -508,6 +526,10 @@ Check status:
 Remove the stopped container after inspection:
   docker rm ${CONTAINER_NAME}
 EOF_MONITOR
+fi
+
+if [[ "${JOB_NAME}" == "cage_protection" ]]; then
+    echo "Results archive after completion: ${DATA_HOST:-${HOST_DATA_DIR}/evidence_jobs/${RUN_ID}}.tar.gz"
 fi
 
 if [[ "${STAGE}" == "render" ]]; then
