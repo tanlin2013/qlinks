@@ -71,6 +71,7 @@ class Results:
         self.rows = defaultdict(list)
         self.arrays = {"kl_codes": {}, "witnesses": {}}
         self.meta = {}
+        self.documents = {}
         self._pair_blocks = []
 
     def next_stage(self):
@@ -79,6 +80,7 @@ class Results:
         other.rows.update({k: list(v) for k, v in self.rows.items()})
         other.arrays = {k: dict(v) for k, v in self.arrays.items()}
         other.meta.update(self.meta)
+        other.documents.update(self.documents)
         return other
 
     def row(self, table, **fields):
@@ -87,8 +89,11 @@ class Results:
     def array(self, key, data):
         self._store("kl_codes", key, data)
 
-    def witness(self, key, data):
-        self._store("witnesses", key, data)
+    def witness(self, key, data, *, group="witnesses"):
+        if group not in {"witnesses", "spin_witnesses"}:
+            raise ValueError(f"Unknown witness group {group!r}")
+        self.arrays.setdefault(group, {})
+        self._store(group, key, data)
 
     def _store(self, group, key, data):
         value = np.asarray(data)
@@ -138,6 +143,11 @@ class Results:
     def save(self):
         self.directory.mkdir(parents=True, exist_ok=True)
         self._write_pairs()
+        for name, data in self.documents.items():
+            path = self.directory / f"{name}.json"
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(encode(data, indent=2) + "\n", encoding="utf-8")
+            tmp.replace(path)
         for name, rows in self.rows.items():
             if name == "operators":
                 path = self.directory / "operators.jsonl"
