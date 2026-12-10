@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from experimental.jobs.cage_protection import spin_deformation_plots
+from experimental.jobs.cage_protection import plot, spin_deformation_plots
 
 
 def _write(path, rows):
@@ -131,11 +131,20 @@ def test_standalone_regeneration_from_partial_csvs(tmp_path):
             for t in (0, 1)
         ],
     )
+    (tmp_path / "spin_deformations.json").write_text("{}")
+    plot.render(tmp_path)
+    expected = {
+        (stem, ext): (tmp_path / f"{stem}.{ext}").read_bytes()
+        for stem in stems
+        for ext in ("png", "pdf")
+    }
     script = tmp_path / "spin_deformation_plots.py"
     shutil.copyfile(Path(spin_deformation_plots.__file__), script)
     subprocess.run([sys.executable, "-I", str(script), str(tmp_path)], check=True, cwd=tmp_path)
     for stem, page_count in zip(stems, (3, 2, 2), strict=True):
         contents = (tmp_path / f"{stem}.pdf").read_bytes()
+        assert contents == expected[stem, "pdf"]
+        assert (tmp_path / f"{stem}.png").read_bytes() == expected[stem, "png"]
         assert contents.startswith(b"%PDF-")
         assert len(re.findall(rb"/Type\s*/Page\b", contents)) == page_count
         assert (tmp_path / f"{stem}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")

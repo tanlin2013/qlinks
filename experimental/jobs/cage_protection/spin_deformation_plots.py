@@ -642,6 +642,9 @@ def render(directory: Path) -> None:
             "axes.titlesize": 10.5,
             "axes.titleweight": "semibold",
             "axes.titlelocation": "left",
+            "axes.titlepad": 10,
+            "xtick.color": INK,
+            "ytick.color": INK,
             "legend.fontsize": 8,
             "axes.edgecolor": "#ABBDC6",
             "axes.labelpad": 4,
@@ -671,7 +674,8 @@ def render(directory: Path) -> None:
             with TemporaryDirectory(prefix=".spin-figure-", dir=directory) as staging:
                 folder = Path(staging)
                 pdf_path, png_path = folder / f"{stem}.pdf", folder / f"{stem}.png"
-                with PdfPages(pdf_path, metadata={"Title": stem.replace("_", " ")}) as pdf:
+                metadata = {"Title": stem.replace("_", " "), "CreationDate": None}
+                with PdfPages(pdf_path, metadata=metadata) as pdf:
                     for index, fig in enumerate(chain((first,), figures)):
                         pdf.savefig(fig)
                         if index == 0:
