@@ -78,3 +78,72 @@ def test_four_ring_kernel_reproduces_the_generator_and_source_calibrations(tmp_p
         for r in rows
         if r["time"] == 0 and r["kappa"] > 0
     )
+
+
+def test_monitor_failure_is_visible_and_keeps_reason_in_manifest_fields(
+    tmp_path, monkeypatch, capsys
+):
+    from experimental.jobs.cage_protection import spin_deformation_model, spin_deformation_monitor
+
+    def fail_build(*args):
+        raise ArithmeticError("synthetic target residual")
+
+    monkeypatch.setattr(spin_deformation_monitor, "cases", lambda _: [(6, 3, "open", "baseline")])
+    monkeypatch.setattr(spin_deformation_model, "build_sector", fail_build)
+    out = Results(tmp_path)
+    failures = spin_deformation_monitor.run(out, "smoke")
+    (row,) = out.rows["spin_case_status"]
+    assert row["status"] == "failed" and row["reason"] == failures[0]["reason"]
+    output = capsys.readouterr().out
+    assert "failed (ArithmeticError: synthetic target residual)" in output
+    assert "baseline" in output and "open" in output
+
+
+@pytest.mark.parametrize(
+    "error,status",
+    [
+        (ArithmeticError("no-click refinement discrepancy"), "failed"),
+        (MemoryError("trajectory allocation"), "resource_limit"),
+    ],
+)
+def test_failed_monitor_point_reports_drive_and_keeps_only_complete_groups(
+    tmp_path, monkeypatch, capsys, error, status
+):
+    from experimental.jobs.cage_protection import spin_deformation_monitor as monitor
+
+    original = monitor.curve
+    calls = 0
+
+    def fail_second_monitored_epsilon(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 4:
+            raise error
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(monitor, "cases", lambda _: [(4, 2, "periodic", "h_off")])
+    monkeypatch.setattr(monitor, "curve", fail_second_monitored_epsilon)
+    out = Results(tmp_path)
+    (failure,) = monitor.run(out, "smoke")
+    (stored,) = out.rows["spin_case_status"]
+    point = dict(
+        length=4,
+        n=2,
+        boundary="periodic",
+        arm="h_off",
+        probe="gradient",
+        schedule="kinetic",
+        kappa=8,
+        epsilon=0.05,
+        operation="finite_drive",
+    )
+    output = capsys.readouterr().out
+    for key, value in point.items():
+        assert stored[key] == failure[key] == value
+        assert f"{key!r}: {value!r}" in output
+    assert stored["status"] == status
+    assert stored["reason"] == stored["error"] == f"{type(error).__name__}: {error}"
+    assert stored["reason"] in output
+    assert len(out.rows["spin_shell_monitoring"]) == 22
+    assert {row["schedule"] for row in out.rows["spin_shell_monitoring"]} == {"none"}
+    assert not out.rows.get("spin_control_checks")

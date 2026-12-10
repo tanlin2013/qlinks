@@ -151,3 +151,18 @@ python -m experimental.jobs.cage_protection.spin_deformation_plots /path/to/run
 # From the extracted archive
 python /path/to/run/spin_deformation_plots.py /path/to/run
 ```
+
+If the manifest lists only failed continuing-monitoring cases, pass the saved run
+directory to retry those cases. Set `run_id` to the name of that directory and
+use the same checkout and data mount with the updated source. The launcher
+chooses a fresh output directory.
+
+```bash
+QLINKS_NUM_THREADS=1 QLINKS_DOCKER_MEMORY_LIMIT=32g \
+  scripts/docker/docker_run_evidence_job.sh cage_protection \
+  --source-data-dir "experimental/data/evidence_jobs/${run_id}"
+```
+
+The retry verifies the saved file hashes, replaces partial traces for the failed
+sectors, and regenerates the figures. Its manifest identifies the original run
+and the revision that computed the replacements.

@@ -7,6 +7,7 @@ and small depletion. All Hamiltonians are in units of the baseline exchange.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from hashlib import sha256
 from time import perf_counter
 
@@ -17,6 +18,22 @@ from scipy.sparse.linalg import expm_multiply
 
 from .spin_deformation_solver import curve
 from .spin_dynamics import gradient_drive
+
+_CASE_ERRORS = (ArithmeticError, AssertionError, RuntimeError, ValueError, MemoryError)
+
+
+class _MonitoringPointError(RuntimeError):
+    def __init__(self, point, error):
+        super().__init__(f"{type(error).__name__}: {error}")
+        self.point = point
+
+
+@contextmanager
+def _failure_context(**point):
+    try:
+        yield
+    except _CASE_ERRORS as exc:
+        raise _MonitoringPointError(point, exc) from exc
 
 
 def measurement_modes(sector, drive_bond, probe, schedule, times, kappa):
@@ -293,9 +310,10 @@ def monitored_case(out, sector, h, probes, arm):
     epsilons = (0.05,) if central_large else (0.025, 0.05)
     schedules = list(_schedule_rates(sector))
     for probe, drive in probes.items():
-        source = drive @ sector.target
-        p = sector.n * (sector.length - sector.n) / (sector.length * (sector.length - 1))
-        np.testing.assert_allclose(np.vdot(source, source).real, 2 * p, atol=1e-12, rtol=0)
+        with _failure_context(probe=probe, operation="source_check"):
+            source = drive @ sector.target
+            p = sector.n * (sector.length - sector.n) / (sector.length * (sector.length - 1))
+            np.testing.assert_allclose(np.vdot(source, source).real, 2 * p, atol=1e-12, rtol=0)
         # One matched baseline per epsilon over the entire schedule horizon.
         # At L=6 on the path the slowest mode at kappa=32 takes >1 time
         # unit for four lifetimes. Extend just this gradient comparison.
@@ -310,8 +328,13 @@ def monitored_case(out, sector, h, probes, arm):
         for schedule, kappa, checks in schedules:
             long_trace = extended and (schedule == "none" or (schedule == "joint" and kappa == 32))
             times = np.arange(31 if long_trace else 11) / 10
-            weak = response_slope(h, sector.target, drive, checks, kappa, times) if kappa else None
+            point = dict(probe=probe, schedule=schedule, kappa=kappa)
+            with _failure_context(**point, operation="linear_response"):
+                weak = (
+                    response_slope(h, sector.target, drive, checks, kappa, times) if kappa else None
+                )
             paired = []
+            calibrations = []
             for epsilon in epsilons:
                 label = (
                     sector.length,
@@ -324,35 +347,35 @@ def monitored_case(out, sector, h, probes, arm):
                     kappa,
                 )
                 seed = 1234 + int.from_bytes(sha256(repr(label).encode()).digest()[:4], "little")
-                rows = _trace(
-                    sector,
-                    h,
-                    drive,
-                    probe,
-                    arm,
-                    schedule,
-                    checks,
-                    epsilon,
-                    kappa,
-                    times,
-                    baseline[epsilon][: len(times)] if kappa else None,
-                    weak,
-                    seed,
-                )
-                errors = _validate_curve(sector, arm, probe, schedule, kappa, epsilon, rows)
+                with _failure_context(**point, epsilon=epsilon, operation="finite_drive"):
+                    rows = _trace(
+                        sector,
+                        h,
+                        drive,
+                        probe,
+                        arm,
+                        schedule,
+                        checks,
+                        epsilon,
+                        kappa,
+                        times,
+                        baseline[epsilon][: len(times)] if kappa else None,
+                        weak,
+                        seed,
+                    )
+                    errors = _validate_curve(sector, arm, probe, schedule, kappa, epsilon, rows)
                 if errors:
-                    out.row(
-                        "spin_control_checks",
-                        category="monitoring_calibration",
-                        length=sector.length,
-                        n=sector.n,
-                        boundary=sector.boundary,
-                        arm=arm,
-                        probe=probe,
-                        schedule=schedule,
-                        epsilon=epsilon,
-                        kappa=kappa,
-                        **errors,
+                    calibrations.append(
+                        dict(
+                            category="monitoring_calibration",
+                            length=sector.length,
+                            n=sector.n,
+                            boundary=sector.boundary,
+                            arm=arm,
+                            epsilon=epsilon,
+                            **point,
+                            **errors,
+                        )
                     )
                 if not kappa:
                     baseline[epsilon] = rows
@@ -365,6 +388,8 @@ def monitored_case(out, sector, h, probes, arm):
             for rows in paired:
                 for row in rows:
                     out.row("spin_shell_monitoring", **row)
+            for calibration in calibrations:
+                out.row("spin_control_checks", **calibration)
 
 
 def cases(profile):
@@ -438,15 +463,24 @@ def run(out, profile, checkpoint=None):
                 gradient=sector.probes["kinetic"], shell_defect=sector.probes["potential"]
             )
             monitored_case(out, sector, h, probes, arm)
-        except (ArithmeticError, AssertionError, RuntimeError, ValueError, MemoryError) as exc:
+        except _CASE_ERRORS as exc:
+            point = exc.point if isinstance(exc, _MonitoringPointError) else {}
+            error = exc.__cause__ if isinstance(exc, _MonitoringPointError) else exc
+            reason = f"{type(error).__name__}: {error}"
             failure = dict(
                 **label,
+                **point,
                 case="continuing_monitoring",
-                status="resource_limit" if isinstance(exc, MemoryError) else "failed",
-                error=f"{type(exc).__name__}: {exc}",
+                status="resource_limit" if isinstance(error, MemoryError) else "failed",
+                reason=reason,
+                error=reason,
             )
             failures.append(failure)
             out.row("spin_case_status", **failure, elapsed_s=perf_counter() - start)
+            print(
+                f"Continuing monitoring {label | point}: {failure['status']} ({reason})",
+                flush=True,
+            )
         else:
             out.row(
                 "spin_case_status",

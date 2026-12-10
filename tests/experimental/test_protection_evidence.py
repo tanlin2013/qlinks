@@ -112,6 +112,39 @@ def test_real_launcher_mounts_the_same_source_and_names_the_archive(tmp_path):
     assert (tmp_path / "dry.tar.gz").exists()
 
 
+def test_retry_launcher_maps_source_and_leaves_destination_fresh(tmp_path):
+    root = Path(__file__).resolve().parents[2]
+    data = tmp_path / "data"
+    source, destination = data / "original", data / "retry"
+    source.mkdir(parents=True)
+    result = subprocess.run(
+        [
+            str(root / "scripts/docker/docker_run_evidence_job.sh"),
+            "cage_protection",
+            "--source-data-dir",
+            str(source),
+            "--data-dir",
+            str(destination),
+        ],
+        cwd=root,
+        env=dict(
+            os.environ,
+            QLINKS_DATA_DIR=str(data),
+            QLINKS_OUTPUT_DIR=str(tmp_path / "output"),
+            QLINKS_DOCKER_DRY_RUN="1",
+        ),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    argv = shlex.split(result.stdout.splitlines()[1])
+    assert (
+        argv[argv.index("--source-data-dir") + 1] == "/workspace/qlinks/experimental/data/original"
+    )
+    assert argv[argv.index("--data-dir") + 1] == "/workspace/qlinks/experimental/data/retry"
+    assert not destination.exists()
+
+
 @pytest.mark.integration
 def test_portable_archive_and_no_overwrite(tmp_path):
     path = tmp_path / "small"

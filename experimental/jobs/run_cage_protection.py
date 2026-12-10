@@ -235,7 +235,11 @@ def execute(directory, profile, stages, compare_root=None, *, figures=True):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stage", choices=("all", "compute"), default="all")
-    parser.add_argument("--profile", choices=("smoke", "server"), default="smoke")
+    parser.add_argument(
+        "--profile",
+        choices=("smoke", "server"),
+        help="Defaults to smoke or the source run's profile.",
+    )
     parser.add_argument(
         "--only", nargs="+", choices=STAGES, help="Run just these independent stages."
     )
@@ -243,6 +247,11 @@ def main():
         "--run-id", default=datetime.now(timezone.utc).strftime("cage_protection_%Y%m%dT%H%M%SZ")
     )
     parser.add_argument("--data-dir", type=Path, help="Fresh destination, archived alongside it.")
+    parser.add_argument(
+        "--source-data-dir",
+        type=Path,
+        help="Retry failed continuing-monitoring cases from a saved spin run.",
+    )
     parser.add_argument(
         "--compare-root", type=Path, help="Optional parent of both native 4x4 archives."
     )
@@ -253,7 +262,25 @@ def main():
     if args.compare_root and "dimer_codes" not in stages:
         parser.error("--compare-root needs the dimer_codes stage")
     path = args.data_dir or ROOT / "experimental/data/evidence_jobs" / args.run_id
-    execute(path.resolve(), args.profile, stages, args.compare_root, figures=args.stage == "all")
+    if args.source_data_dir:
+        if args.compare_root or (args.only and stages != ("spin_preparation_deformation",)):
+            parser.error("--source-data-dir retries the spin_preparation_deformation stage only")
+        from experimental.jobs.cage_protection.spin_monitor_retry import repair
+
+        repair(
+            args.source_data_dir.resolve(),
+            path.resolve(),
+            figures=args.stage == "all",
+            expected_profile=args.profile,
+        )
+    else:
+        execute(
+            path.resolve(),
+            args.profile or "smoke",
+            stages,
+            args.compare_root,
+            figures=args.stage == "all",
+        )
 
 
 if __name__ == "__main__":

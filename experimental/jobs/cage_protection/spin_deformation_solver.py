@@ -178,7 +178,18 @@ def _ode_method(max_history_steps):
     return BoundedDOP853
 
 
-def _no_click(drift, state, start, stop, threshold, rtol, ode_method):
+def _ode_options(drift, max_history_steps):
+    # A weakly populated, rapidly damped mode barely affects DOP853's error
+    # estimator. Its dense interpolant can still amplify that mode between
+    # accurate endpoints, corrupting the state used to sample a jump. Bound
+    # each step in units of the fastest generator scale, including after jumps.
+    row_norm = float(np.max(np.asarray(abs(drift).sum(axis=1))))
+    return dict(
+        method=_ode_method(max_history_steps), max_step=2 / row_norm if row_norm else np.inf
+    )
+
+
+def _no_click(drift, state, start, stop, threshold, rtol, ode_options):
     def jump_event(t, v):
         return np.vdot(v, v).real - threshold
 
@@ -188,7 +199,7 @@ def _no_click(drift, state, start, stop, threshold, rtol, ode_method):
         lambda t, v: drift @ v,
         (start, stop),
         state,
-        method=ode_method,
+        **ode_options,
         rtol=rtol,
         atol=rtol * 0.02 / np.sqrt(len(state)),
         dense_output=True,
@@ -199,7 +210,7 @@ def _no_click(drift, state, start, stop, threshold, rtol, ode_method):
     return sol
 
 
-def _first_jump_law(drift, stacked, initial, stop, rtol, ode_method):
+def _first_jump_law(drift, stacked, initial, stop, rtol, ode_options):
     """Integrate first-jump probability alongside the no-click state.
 
     The cumulative probability has derivative sum ||J_mu psi_no_click||^2.
@@ -216,7 +227,7 @@ def _first_jump_law(drift, stacked, initial, stop, rtol, ode_method):
         rhs,
         (0.0, stop),
         np.append(initial, 0.0),
-        method=ode_method,
+        **ode_options,
         rtol=rtol,
         atol=rtol * 0.02 / np.sqrt(len(initial)),
         dense_output=True,
@@ -244,7 +255,16 @@ def _normalized(states):
 
 
 def _conditional_path(
-    no_click, probability, drift, stacked, times, rng, obs, deterministic, ode_method, rtol=ODE_RTOL
+    no_click,
+    probability,
+    drift,
+    stacked,
+    times,
+    rng,
+    obs,
+    deterministic,
+    ode_options,
+    rtol=ODE_RTOL,
 ):
     """Draw one MCWF record given a jump in (0,T]; use all its observations."""
     quantile = probability * rng.random()
@@ -259,7 +279,7 @@ def _conditional_path(
             observations[cursor:] = obs.pure(state)
             break
         threshold = max(rng.random(), np.finfo(float).tiny)
-        solution = _no_click(drift, state, current, times[-1], threshold, rtol, ode_method)
+        solution = _no_click(drift, state, current, times[-1], threshold, rtol, ode_options)
         end = solution.t[-1]
         right = np.searchsorted(times, end, side="right")
         if right > cursor:
@@ -272,22 +292,51 @@ def _conditional_path(
     return observations, events
 
 
-def _trajectories(drift, jumps, initial, times, obs, seed, samples, ode_method):
+def _check_first_jump_laws(coarse, refined, times):
+    """Check both interpolants inside accepted steps and at requested observations."""
+    midpoints = coarse.t[:-1] + 0.5 * np.diff(coarse.t)
+    check_times = np.unique(np.concatenate((times, coarse.t, midpoints)))
+    survival_error = step_error = worst_time = 0.0
+    last = [0.0, 0.0]
+    # Each complex state can be large. Only retain a few probes at once.
+    for start in range(0, len(check_times), 8):
+        batch = check_times[start : start + 8]
+        a, b = coarse.sol(batch), refined.sol(batch)
+        error = np.linalg.norm(a - b, axis=0)
+        if not np.isfinite(error).all():
+            raise ArithmeticError("Non-finite no-click state or cumulative jump probability")
+        worst = np.argmax(error)
+        if error[worst] > step_error:
+            step_error, worst_time = float(error[worst]), float(batch[worst])
+        for i, values in enumerate((a, b)):
+            states, cumulative = values[:-1], values[-1].real
+            survival = np.einsum("ij,ij->j", states.conj(), states).real
+            survival_error = max(survival_error, float(np.max(abs(survival + cumulative - 1))))
+            if (
+                survival_error > 2e-8
+                or np.any(np.diff(cumulative, prepend=last[i]) < -2e-8)
+                or cumulative.min() < -2e-8
+                or cumulative.max() > 1 + 2e-8
+            ):
+                raise ArithmeticError("Inconsistent norm and integrated jump probabilities")
+            last[i] = cumulative[-1]
+    if step_error > 2e-7:
+        raise ArithmeticError(
+            f"No-click tolerance refinement discrepancy {step_error} at t={worst_time}"
+        )
+    return survival_error, step_error
+
+
+def _trajectories(drift, jumps, initial, times, obs, seed, samples, ode_options):
     if not isinstance(samples, (int, np.integer)) or samples < 4 or seed is None:
         raise ValueError("Supply an integer seed and at least four trajectories")
     stacked = sparse.vstack(jumps, format="csr")
-    deterministic = _first_jump_law(drift, stacked, initial, times[-1], ODE_RTOL, ode_method)
+    refined_options = {**ode_options, "max_step": ode_options["max_step"] / 2}
+    deterministic = _first_jump_law(drift, stacked, initial, times[-1], ODE_RTOL, ode_options)
+    tight = _first_jump_law(drift, stacked, initial, times[-1], ODE_RTOL / 8, refined_options)
+    survival_error, step_error = _check_first_jump_laws(deterministic, tight, times)
     ensemble = deterministic.sol(times)
     states, cumulative = ensemble[:-1], ensemble[-1].real
-    survival = np.einsum("ij,ij->j", states.conj(), states).real
-    survival_error = float(np.max(abs(survival + cumulative - 1)))
-    if (
-        survival_error > 2e-8
-        or np.any(np.diff(cumulative) < -2e-8)
-        or np.min(cumulative) < -2e-8
-        or np.max(cumulative) > 1 + 2e-8
-    ):
-        raise ArithmeticError("Inconsistent norm and integrated jump probabilities")
     jump_probability = float(np.clip(cumulative[-1], 0.0, 1.0))
     s_final = 1 - jump_probability
     # If the unnormalized no-click state is numerically zero at late times, its
@@ -295,10 +344,6 @@ def _trajectories(drift, jumps, initial, times, obs, seed, samples, ode_method):
     norms = np.linalg.norm(states, axis=0)
     normalized = states / np.where(norms > 0, norms, 1.0)
     base = obs.pure(normalized)
-    tight = _first_jump_law(drift, stacked, initial, times[-1], ODE_RTOL / 8, ode_method)
-    step_error = float(np.max(np.linalg.norm(ensemble - tight.sol(times), axis=0)))
-    if step_error > 2e-7:
-        raise ArithmeticError(f"No-click tolerance refinement discrepancy {step_error}")
     # The no-jump stratum carries deterministic weight S(T). All paths in the
     # other stratum follow the conditional first-event distribution, then ordinary
     # quantum jumps. No sampled result is postselected.
@@ -310,7 +355,7 @@ def _trajectories(drift, jumps, initial, times, obs, seed, samples, ode_method):
         rng = np.random.default_rng(seed)
         for index in range(samples):
             paths[index], count = _conditional_path(
-                deterministic, jump_probability, drift, stacked, times, rng, obs, base, ode_method
+                deterministic, jump_probability, drift, stacked, times, rng, obs, base, ode_options
             )
             events += count
             if index == 0:
@@ -325,7 +370,7 @@ def _trajectories(drift, jumps, initial, times, obs, seed, samples, ode_method):
                     np.random.default_rng(seed),
                     obs,
                     base,
-                    ode_method,
+                    refined_options,
                     rtol=ODE_RTOL / 8,
                 )
                 refined_error = float(np.max(np.abs(paths[0] - refined)))
@@ -365,6 +410,7 @@ def _trajectories(drift, jumps, initial, times, obs, seed, samples, ode_method):
             first_jump_history_steps=len(deterministic.t) - 1,
             refined_first_jump_history_steps=len(tight.t) - 1,
             rtol=ODE_RTOL,
+            ode_max_step=ode_options["max_step"] if np.isfinite(ode_options["max_step"]) else None,
             step_check_error=step_error,
             ci_method="pointwise Student t, first-jump stratified",
             bounded_ci_method="two-sided empirical Bernstein, 95% pointwise",
@@ -422,7 +468,7 @@ def curve(
         return _unitary(h, y, times, obs)
     if sampled:
         return _trajectories(
-            drift, jumps, y, times, obs, seed, trajectories, _ode_method(max_history_steps)
+            drift, jumps, y, times, obs, seed, trajectories, _ode_options(drift, max_history_steps)
         )
     return _exact(h, jumps, y, times, obs, check_step)
 

@@ -5,7 +5,9 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from scipy import sparse
+from scipy.sparse.linalg import expm_multiply
 
+from experimental.jobs.cage_protection.spin_deformation_model import build_sector
 from experimental.jobs.cage_protection.spin_deformation_solver import curve, worst_case
 
 
@@ -65,6 +67,25 @@ def test_stratification_resolves_a_rare_jump_and_preserves_a_dark_state():
     dark = curve(sector, h, jumps, sector.target, [0.0, 10.0, 20.0], **options)
     assert dark[-1]["trajectory_jumps"] == 0
     assert dark[-1]["weight"] == pytest.approx(1.0, abs=1e-10)
+
+
+def test_stiff_monitoring_resolves_interior_first_jump_states():
+    # This 19-state ring has weak occupation of rapidly damped modes. The
+    # unconditional norm can be accurate even when interior jump states drift.
+    sector = build_sector(4, 2, "periodic")
+    h = sector.hamiltonian + 0.05 * sector.probes["potential"]
+    jumps = tuple(8 * q for q in sector.bond_monitors)
+    times = np.linspace(0.0, 1.0, 51)
+    rows = curve(
+        sector, h, jumps, sector.target, times, method="trajectory", trajectories=4, seed=8
+    )
+    drift = -1j * h - 0.5 * sum(j.conj().T @ j for j in jumps)
+    at_one = expm_multiply(drift, sector.target)
+    endpoint = rows[-1]
+    assert endpoint["no_jump_probability"] == pytest.approx(np.vdot(at_one, at_one).real, abs=1e-11)
+    assert endpoint["step_check_error"] < 1e-9
+    assert endpoint["first_path_same_event_count"]
+    assert endpoint["first_path_refinement_error"] < 1e-8
 
 
 def test_large_auto_stays_in_wavefunction_space_and_explicit_density_fails(monkeypatch):

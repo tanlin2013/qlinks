@@ -408,7 +408,7 @@ fi
 
 mkdir -p "${HOST_DATA_DIR}" "${HOST_OUTPUT_DIR}"
 
-if [[ -n "${DATA_HOST}" ]]; then
+if [[ -n "${DATA_HOST}" && ( "${JOB_NAME}" != "cage_protection" || -z "${SOURCE_DATA_HOST}" ) ]]; then
     mkdir -p "${DATA_HOST}"
 fi
 if [[ -n "${EXPORT_HOST}" ]]; then
