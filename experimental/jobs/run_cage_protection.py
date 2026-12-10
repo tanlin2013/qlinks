@@ -25,7 +25,7 @@ if str(ROOT) not in sys.path:
 
 from experimental.jobs.cage_protection.results import Results, encode  # noqa: E402
 
-STAGES = (
+DEFAULT_STAGES = (
     "spin_kl",
     "dimer_codes",
     "obstruction",
@@ -35,6 +35,7 @@ STAGES = (
     "strips",
     "strip_dynamics",
 )
+STAGES = (*DEFAULT_STAGES, "spin_preparation_deformation")
 
 
 def _hash(path):
@@ -159,7 +160,16 @@ def execute(directory, profile, stages, compare_root=None, *, figures=True):
             # A storage failure, on the other hand, should stop this run.
             pending.save()
             out = pending
-            entry["status"] = "complete"
+            case_failures = [
+                row
+                for row in pending.rows.get("spin_case_status", [])
+                if stage == "spin_preparation_deformation" and row.get("status") == "failed"
+            ]
+            if case_failures:
+                entry.update(status="failed", case_failures=case_failures)
+                failures.append(stage)
+            else:
+                entry["status"] = "complete"
         finally:
             entry["elapsed_s"] = time.perf_counter() - start
             entry["process_peak_rss_bytes"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (
@@ -177,14 +187,27 @@ def execute(directory, profile, stages, compare_root=None, *, figures=True):
         info["plot_failure"] = traceback.format_exc()
         traceback.print_exc()
     limited = [
-        {k: row.get(k) for k in ("model", "length", "case", "winding")}
+        {
+            k: row[k]
+            for k in ("model", "length", "n", "case", "arm", "boundary", "winding", "reason")
+            if k in row
+        }
         for rows in out.rows.values()
         for row in rows
-        if row.get("status") == "resource_limit"
+        if row.get("status") in {"resource_limit", "resource_limited"}
     ]
     discrepancies = [k for k in out.meta if k.endswith("_unexpected_kernels")]
+    discrepancies.extend(
+        {
+            k: row[k]
+            for k in ("case", "length", "n", "arm", "boundary", "reason", "witness_key")
+            if k in row
+        }
+        for row in out.rows.get("spin_case_status", [])
+        if row.get("status") == "needs_review"
+    )
     if discrepancies:
-        print(f"Unexpected kernels: {discrepancies}", flush=True)
+        print(f"Cases requiring review: {discrepancies}", flush=True)
     info.update(
         status="failed"
         if failures
@@ -226,7 +249,7 @@ def main():
     args = parser.parse_args()
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", args.run_id):
         parser.error("Expected a single run-id component")
-    stages = tuple(dict.fromkeys(args.only or STAGES))
+    stages = tuple(dict.fromkeys(args.only or DEFAULT_STAGES))
     if args.compare_root and "dimer_codes" not in stages:
         parser.error("--compare-root needs the dimer_codes stage")
     path = args.data_dir or ROOT / "experimental/data/evidence_jobs" / args.run_id

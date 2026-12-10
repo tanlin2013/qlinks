@@ -93,3 +93,61 @@ All scaling comparisons fix the width.
   dF/dt ≤ 2 ε ‖V‖ √F, so omitted return is at most p min(1,(ε t ‖V‖)²).
   The interval excludes floating-point error. At 12×4 this bound replaces trajectory
   sampling. No density matrix is built at that size.
+
+## Spin-one preparation under deformation
+
+The opt-in `spin_preparation_deformation` stage studies one staggered tower ray
+per full magnetization sector, with four fixed unit-rate jumps per oriented
+bond. Compatible arms change the real exchange and site anisotropy, and add
+either sign of oriented imaginary distance-two exchange. A sustained local
+gradient provides the incompatible control. Exact rank, target invariance and
+finite-time population have separate columns in the returned data.
+
+```bash
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+  python experimental/jobs/run_cage_protection.py --profile smoke --stage all --only spin_preparation_deformation
+
+QLINKS_NUM_THREADS=1 QLINKS_DOCKER_MEMORY_LIMIT=32g \
+  scripts/docker/docker_run_evidence_job.sh cage_protection --profile server --stage all --only spin_preparation_deformation
+```
+
+| Calculation | Smoke | Server |
+| --- | --- | --- |
+| Fixed controls and native modular ranks | Open and periodic L=4, n=1,2, and the L=6 central ring. | All rungs on open L=3–6 and even rings L=4,6. All L=8 rungs have static checks, with rank tests at n=0,1,4,7,8. Both boundaries at n=1 through L=16. |
+| Preparation and recovery | L=4 curves and worst-case adjoint projector. Two-time near-polarized exact-density checks at L=12,14. | Central preparation through L=8 with baseline and compatible arms. A selected central potential-defect recovery runs through L=12. Near-polarized preparation reaches L=14 and post-error recovery reaches L=12. |
+| Driven monitoring | L=4 central ring, including exchange-off calibrations | Central L=4,6,8 including an open L=6 control. Near-polarized rings through L=14. |
+| Large central rings at finite drive | L=4 exact-density comparison | L=10,12,14, full sector M=0. Both probes, joint monitors at κ=8, matched unitary baseline, ε=0.05, times 0, 0.5 and 1. |
+
+For central L=8, dissipative curves use seeded quantum trajectories with separate
+sampling and time-integration diagnostics. For the central rings at L=10 and 12,
+`spin_central_recovery.csv` follows the normalized potential-defect source under
+the physical baseline Hamiltonian and all four jump channels with 32 seeded
+trajectories through time 5. The complete grid through time 20 ends at L=8.
+For the continuing-drive bounds on larger central rings, only a
+few sparse operators and wave functions are needed. The no-click target overlap
+and an upper bound on return after the first click enclose the **unconditional**
+loss. These intervals are deterministic up to floating-point accuracy. The
+14-site central sector contains 616,227 states. In the separate n=1 sequence the
+14-site sector contains 105 states and supports exact density evolution.
+
+The small-sector adjoint calculation reduces integer-scaled jump words modulo
+65537. A full rank certifies attraction when the target is invariant. Lower
+ranks retain separate bounds or integer witnesses. For central L=10–14 a
+second construction verifies that a comparator in the binary jump algebra sends
+the staggered tower, after its sign change, to one sorted word. Adjacent swaps
+reach all binary words. Each remaining qutrit word has a recorded path of
+zero transport and pair removal whose reversal uses adjoints with a unique
+preimage. This certifies the full span without a quadratic elimination table.
+
+Inspect `manifest.json`, `spin_case_status.csv` and `spin_run_summary.json` for
+completed sizes, limited cases, numerical failures and rank bounds. The archive
+contains the control hashes and coupling orientations in `spin_deformations.json`,
+the keyed states and rank witnesses in `spin_witnesses.npz`, raw trace tables,
+and the PDF and PNG figures. Each PDF includes the additional size and arm
+panels. The PNG is its first page. Regenerate all three from a saved directory.
+
+```bash
+python -m experimental.jobs.cage_protection.spin_deformation_plots /path/to/run
+# From the extracted archive
+python /path/to/run/spin_deformation_plots.py /path/to/run
+```
