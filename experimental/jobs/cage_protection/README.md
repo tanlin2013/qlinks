@@ -166,3 +166,8 @@ QLINKS_NUM_THREADS=1 QLINKS_DOCKER_MEMORY_LIMIT=32g \
 The retry verifies the saved file hashes, replaces partial traces for the failed
 sectors, and regenerates the figures. Its manifest identifies the original run
 and the revision that computed the replacements.
+
+Each Git worktree has its own default data directory. When running updated code
+from another checkout, set `QLINKS_DATA_DIR` to the original checkout's absolute
+`experimental/data` path. The launcher checks for the source manifest on that
+mount before starting Docker and writes the new archive on the same mount.

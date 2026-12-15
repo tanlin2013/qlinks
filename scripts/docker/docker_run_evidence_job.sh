@@ -354,6 +354,17 @@ if [[ "${JOB_NAME}" == "cage_protection" && "${STAGE}" == "render" ]]; then
     exit 2
 fi
 
+if [[ "${JOB_NAME}" == "cage_protection" && -n "${SOURCE_DATA_CONTAINER}" ]]; then
+    # The dedicated data mount can shadow the checkout's experimental/data directory.
+    resolve_mounted_path "${SOURCE_DATA_CONTAINER}" "retry source"
+    SOURCE_DATA_HOST="${RESOLVED_HOST_PATH}"
+    if [[ ! -f "${SOURCE_DATA_HOST}/manifest.json" ]]; then
+        echo "Missing retry manifest on the host: ${SOURCE_DATA_HOST}/manifest.json" >&2
+        echo "Use the extracted run directory. For a different checkout, set QLINKS_DATA_DIR to the original experimental/data directory." >&2
+        exit 2
+    fi
+fi
+
 if [[ "${JOB_NAME}" == jump_bridge* || "${JOB_NAME}" == "jump_p0" || "${JOB_NAME}" == "jump_spectrum" ]]; then
     if [[ "${STAGE}" == "render" ]]; then
         echo "jump_bridge is a numerical spectrum job and does not support --stage render" >&2

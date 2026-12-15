@@ -117,6 +117,7 @@ def test_retry_launcher_maps_source_and_leaves_destination_fresh(tmp_path):
     data = tmp_path / "data"
     source, destination = data / "original", data / "retry"
     source.mkdir(parents=True)
+    (source / "manifest.json").write_text("{}")
     result = subprocess.run(
         [
             str(root / "scripts/docker/docker_run_evidence_job.sh"),
@@ -143,6 +144,27 @@ def test_retry_launcher_maps_source_and_leaves_destination_fresh(tmp_path):
     )
     assert argv[argv.index("--data-dir") + 1] == "/workspace/qlinks/experimental/data/retry"
     assert not destination.exists()
+
+
+def test_retry_reports_missing_manifest_on_the_active_data_mount(tmp_path):
+    root = Path(__file__).resolve().parents[2]
+    data = tmp_path / "other-checkout" / "experimental" / "data"
+    result = subprocess.run(
+        [
+            str(root / "scripts/docker/docker_run_evidence_job.sh"),
+            "cage_protection",
+            "--source-data-dir=experimental/data/evidence_jobs/missing",
+        ],
+        cwd=root,
+        env=dict(os.environ, QLINKS_DATA_DIR=str(data), QLINKS_DOCKER_DRY_RUN="1"),
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 2
+    assert str(data / "evidence_jobs/missing/manifest.json") in result.stderr
+    assert "QLINKS_DATA_DIR" in result.stderr
+    assert "docker run" not in result.stdout
+    assert not data.exists()
 
 
 @pytest.mark.integration
