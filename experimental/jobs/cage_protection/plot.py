@@ -227,6 +227,13 @@ def render(directory: Path) -> None:
         _spin_dynamics(directory)
         _spin_codes(directory)
 
+    if (directory / "size_cases.csv").is_file():
+        if __package__:
+            from .scaling.plots import render as size_plots
+        else:
+            from scaling.plots import render as size_plots
+        size_plots(directory)
+
     if (directory / "spin_deformations.json").is_file():
         if __package__:
             from .spin_deformation_plots import render as spin_plots

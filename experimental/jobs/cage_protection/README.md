@@ -54,6 +54,106 @@ eight targets. These observables have different normalizations. At fixed honeyco
 A dark state in this second sector cannot establish the persistence of the first family.
 All scaling comparisons fix the width.
 
+## Size sweeps at fixed rates
+
+The opt-in `size_sweeps` stage rebuilds inputs from source. It needs no
+earlier archive. The default run still selects the eight stages above.
+
+Run the seven small cases, then the full 29-case grid. Each command starts a
+detached job. Allow the first to finish before starting the second.
+
+```bash
+export QLINKS_NUM_THREADS=1 QLINKS_DOCKER_MEMORY_LIMIT=32g
+scripts/docker/docker_run_evidence_job.sh cage_protection --profile smoke --only size_sweeps
+scripts/docker/docker_run_evidence_job.sh cage_protection --profile server --only size_sweeps
+```
+
+To split the server run, append `--sweep-case spin` or `--sweep-case dimers`.
+You can also select one or more sequences or individual keys. For example,
+repeat only the square calculation at length eight with
+
+```bash
+QLINKS_NUM_THREADS=1 QLINKS_DOCKER_MEMORY_LIMIT=32g \
+  scripts/docker/docker_run_evidence_job.sh cage_protection \
+  --profile server --only size_sweeps --sweep-case square-8
+```
+
+Each invocation creates a fresh timestamped archive. Each key uses the same
+inputs and seed as the corresponding case in a full sweep. The older
+`--source-data-dir` repair command applies only to the spin deformation stage.
+
+| Sequence | Smoke L | Server L | Physical comparison |
+| --- | --- | --- | --- |
+| `spin_central` | 4 | 4, 6, 8, 10, 12, 14 | Periodic n=L/2. Preparation and return through L=8. Jump rank and driven loss through L=14. |
+| `spin_n1` | 4 | 4, 6, 8, 10, 12, 14 | Periodic n=1. Preparation, return and monitoring at every length. |
+| `spin_code` | 4, 6 | 4, 6, 8, 10, 12, 14 | Isolated reference for interior rungs 1 and L−1. The separation test excludes L=4. |
+| `square` | 4 | 4, 8, 12, 16, 20 | Four vertical translates at winding (0,0). Full-sector ranks and dynamics through L=12. Product and local checks through L=20. |
+| `honeycomb_winding` | 4 | 4, 8, 12 | Fixed winding (−2,0), cuts (1,L/2), selected shell Z=4. Native control at L=4. |
+| `honeycomb_cut` | 4 | 4, 8, 12 | Fixed cuts (1,1), winding (−2,2−L), selected shell Z=6. Same-orientation face pair at offset (1,2). |
+
+### Comparisons and limits
+
+- Spin rings use J=1, D=0.35 and zero field. Compare four unit-rate channels
+  per bond with free evolution from the same binary product or normalized
+  gradient and two-zero error images through t=20. The four-site spectator
+  also tests the bare pump. The first sampled crossing of 0.99 uses a 0.5
+  grid with right censoring. The adjoint minimum covers every initial state
+  for sector dimension at most 32. The L=8 central dissipative curves use
+  64 seeded trajectories per input with pointwise 95% Student intervals and
+  a split-sample check. Compare joint monitoring at rate 8 per projector with
+  free evolution under the same drive of strength 0.05 at t=1. Sparse density
+  evolution checks central first-click bounds at L=4 and 6.
+- All dimer strips have periodic width four. Square products verify the
+  selected translates. The all-row kinetic rank counts the whole Z=L kernel.
+  The honeycomb scan ranks every populated shell before testing the selected
+  target. One physical patch is applied per experiment. The square patch uses
+  faces (8,10) at every length. Compare a phase pulse of angle π with pump
+  rate 0 or 1, and a continuing drive of strength 0.1 with monitor rate 0 or
+  64 through t=1. Pulse bounds integrate the first-jump target amplitude.
+  Driven bounds allow all returns after a first click. Exact 4×4 density
+  evolution checks both enclosures. The v3 invariant-subspace diagnostic and
+  trapped-input propagation use the same selected 4×4 target. Finite-time
+  gains alone cannot establish global attraction.
+- Logical rows use an encoded Bell input with an isolated reference. Spin
+  evolution retains both magnetization sectors within each physical jump.
+  Square codewords are the first two vertical translates. Honeycomb uses the
+  native balanced encoding or two fixed-cut witnesses when eligible. Compare
+  target population, code probability and unconditional decoded Bell overlap
+  on the same input. Leakage goes to an orthogonal erasure flag. The choice
+  of encoding makes no assumption of exact correctability.
+
+### Reading a return
+
+Start with `manifest.json`, `size_coverage.csv` and `size_sweeps.pdf`.
+Coverage records methods and reasons for gaps. `size_cases.csv` lists the replay
+keys, base seed 1234, elapsed seconds and cumulative process peak RSS. Workspace
+estimates use 75% of available host and cgroup v2 memory, or a 1 GiB budget if
+unknown. The launcher cap applies per container. Memory limits, empty kernels,
+unsupported controls, missing encodings, product-only sizes and unscheduled
+curves are separate outcomes. A numerical exception records a traceback,
+preserves independent results and fails the job.
+
+- `size_rules.csv` records the embedding, compatible exteriors, allowed
+  outputs, sector, target, coefficients, norm and rates. Direct inflow measures
+  the norm of J† applied to the target columns. Monitor response measures the
+  action on drive images. The rule hash compares local data with the first
+  available size of each sequence in the run. Site IDs, sector sizes and
+  placement counts stay outside the hash. Changes trigger manifest review.
+- `size_curves.csv` contains time traces, methods and sampling diagnostics or
+  deterministic bounds. `size_effects.csv` pairs enabled and disabled controls
+  at the stated endpoints. Gains are on minus off. Ratios divide by the
+  matched unmonitored loss only above 1e−12. Lower and upper bounds with a
+  blank point field specify an interval. Bounds exclude roundoff errors.
+- Where applicable, `size_ranks.csv`, `size_obstructions.csv` and
+  `witnesses.npz` record shell ranks, invariant directions and witnesses.
+
+Use `--stage compute` to defer rendering. Regenerate all size comparisons from
+the saved CSVs with Python and Matplotlib on any machine.
+
+```bash
+python /path/to/run/size_plots.py /path/to/run
+```
+
 ## Checking the obstruction dimension
 
 A small closure residual establishes invariance to numerical precision. It does

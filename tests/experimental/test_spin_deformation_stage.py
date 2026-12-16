@@ -19,7 +19,7 @@ from experimental.jobs.run_cage_protection import DEFAULT_STAGES, STAGES
 
 def test_new_stage_is_opt_in_and_saves_separate_witness_files(tmp_path):
     assert len(DEFAULT_STAGES) == 8
-    assert set(STAGES) - set(DEFAULT_STAGES) == {"spin_preparation_deformation"}
+    assert set(STAGES) - set(DEFAULT_STAGES) == {"spin_preparation_deformation", "size_sweeps"}
     earlier = Results(tmp_path)
     earlier.witness("shared", [1])
     later = earlier.next_stage()

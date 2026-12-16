@@ -35,7 +35,7 @@ DEFAULT_STAGES = (
     "strips",
     "strip_dynamics",
 )
-STAGES = (*DEFAULT_STAGES, "spin_preparation_deformation")
+STAGES = (*DEFAULT_STAGES, "spin_preparation_deformation", "size_sweeps")
 
 
 def _hash(path):
@@ -67,7 +67,7 @@ def _provenance():
         except (OSError, subprocess.CalledProcessError):
             sha = None
     files = [
-        *Path(__file__).with_name("cage_protection").glob("*.py"),
+        *Path(__file__).with_name("cage_protection").rglob("*.py"),
         Path(__file__),
         ROOT / "scripts/docker/docker_run_evidence_job.sh",
         ROOT / "uv.lock",
@@ -123,7 +123,7 @@ def _archive(directory):
     print(f"Archive: {dest}  sha256={_hash(dest)}", flush=True)
 
 
-def execute(directory, profile, stages, compare_root=None, *, figures=True):
+def execute(directory, profile, stages, compare_root=None, *, figures=True, sweep_cases=()):
     """Write durable stage snapshots. A failed check cannot produce a success manifest."""
     if (directory.exists() and any(directory.iterdir())) or Path(f"{directory}.tar.gz").exists():
         raise FileExistsError(f"Choose a fresh output directory: {directory}")
@@ -148,7 +148,10 @@ def execute(directory, profile, stages, compare_root=None, *, figures=True):
         try:
             module = importlib.import_module(f"experimental.jobs.cage_protection.{stage}")
             pending = out.next_stage()
-            module.run(pending, profile)
+            if stage == "size_sweeps":
+                module.run(pending, profile, sweep_cases)
+            else:
+                module.run(pending, profile)
             if stage == "dimer_codes" and compare_root is not None:
                 module.check_archive(pending, compare_root)
         except Exception:
@@ -160,10 +163,12 @@ def execute(directory, profile, stages, compare_root=None, *, figures=True):
             # A storage failure, on the other hand, should stop this run.
             pending.save()
             out = pending
+            case_table = {
+                "spin_preparation_deformation": "spin_case_status",
+                "size_sweeps": "size_coverage",
+            }.get(stage)
             case_failures = [
-                row
-                for row in pending.rows.get("spin_case_status", [])
-                if stage == "spin_preparation_deformation" and row.get("status") == "failed"
+                row for row in pending.rows.get(case_table, []) if row.get("status") == "failed"
             ]
             if case_failures:
                 entry.update(status="failed", case_failures=case_failures)
@@ -205,6 +210,11 @@ def execute(directory, profile, stages, compare_root=None, *, figures=True):
         }
         for row in out.rows.get("spin_case_status", [])
         if row.get("status") == "needs_review"
+    )
+    discrepancies.extend(
+        {k: row[k] for k in ("case", "rule_id", "reference_case")}
+        for row in out.rows.get("size_rules", [])
+        if row["rule_changed"]
     )
     if discrepancies:
         print(f"Cases requiring review: {discrepancies}", flush=True)
@@ -255,10 +265,25 @@ def main():
     parser.add_argument(
         "--compare-root", type=Path, help="Optional parent of both native 4x4 archives."
     )
+    parser.add_argument(
+        "--sweep-case",
+        nargs="+",
+        action="extend",
+        help="Select spin, dimers, a sequence, or individual keys such as square-8.",
+    )
     args = parser.parse_args()
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", args.run_id):
         parser.error("Expected a single run-id component")
     stages = tuple(dict.fromkeys(args.only or DEFAULT_STAGES))
+    if args.sweep_case:
+        if "size_sweeps" not in stages or args.source_data_dir:
+            parser.error("--sweep-case requires --only size_sweeps")
+        from experimental.jobs.cage_protection.size_sweeps import plan
+
+        try:
+            plan(args.profile or "smoke", args.sweep_case)
+        except ValueError as error:
+            parser.error(str(error))
     if args.compare_root and "dimer_codes" not in stages:
         parser.error("--compare-root needs the dimer_codes stage")
     path = args.data_dir or ROOT / "experimental/data/evidence_jobs" / args.run_id
@@ -280,6 +305,7 @@ def main():
             stages,
             args.compare_root,
             figures=args.stage == "all",
+            sweep_cases=args.sweep_case or (),
         )
 
 
