@@ -132,3 +132,39 @@ def test_target_basis_rotation_and_projector_are_equivalent():
         projector_report.invariant_obstruction_dimension,
         projector_report.common_jump_kernel_dimension,
     ) == expected
+
+
+def test_long_drain_chain_cannot_remove_an_internally_recycling_sector():
+    # The first chain feeds 0 through site 1. The other four states cycle
+    # under J, so no dark spectator witnesses their invariant subspace.
+    # Mix both blocks to expose roundoff in repeated leakage nullspaces.
+    rng = np.random.default_rng(7623)
+    n = 36
+    q = np.linalg.qr(rng.normal(size=(n, n)) + 1j * rng.normal(size=(n, n)))[0]
+    h = np.zeros((n, n))
+    h[-4:, -4:] = np.diag([1, 2, 3, 4])
+    for i in range(1, n - 5):
+        h[i, i + 1] = h[i + 1, i] = 0.3
+    j = _matrix_unit(n, 0, 1)
+    j[-4:, -4:] = np.roll(np.eye(4), 1, axis=0)
+    report = diagnose_attractive_subspace(
+        hamiltonian=q @ h @ q.conj().T, jumps=(q @ j @ q.conj().T,), target_basis=q[:, 0]
+    )
+    assert report.old_h_invariant_kernel_dimension == 0
+    assert not report.target_attractive_certified
+    basis = report.invariant_obstruction_basis
+    assert basis.shape[1] == 4
+    assert report.max_invariant_obstruction_residual < 1e-10
+    np.testing.assert_allclose(basis @ basis.conj().T, q[:, -4:] @ q[:, -4:].conj().T, atol=1e-10)
+
+
+def test_no_click_invariance_can_hold_without_hamiltonian_invariance():
+    # J maps 1 into 0 and 2, and fixes 2. The H and rate contributions to
+    # <1|G|2> cancel. Locking the dark fourth state must still allow 2.
+    j = _matrix_unit(4, 0, 1) + _matrix_unit(4, 2, 1) + _matrix_unit(4, 2, 2)
+    h = 0.5j * (_matrix_unit(4, 1, 2) - _matrix_unit(4, 2, 1))
+    report = diagnose_attractive_subspace(hamiltonian=h, jumps=(j,), target_basis=np.eye(4)[:, 0])
+    basis = report.invariant_obstruction_basis
+    assert report.old_h_invariant_kernel_dimension == 1
+    assert report.invariant_obstruction_dimension == 2
+    np.testing.assert_allclose(basis @ basis.conj().T, np.diag([0, 0, 1, 1]), atol=1e-12)

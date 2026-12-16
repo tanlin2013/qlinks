@@ -19,7 +19,7 @@ from qlinks.open_system.diagnostics._linalg import (
 )
 from qlinks.open_system.diagnostics.dark import bad_h_invariant_common_kernel_basis
 
-_ATTRACTIVE_SUBSPACE_ALGORITHM = "no_inflow_dark_deflation_fixed_point_v2"
+_ATTRACTIVE_SUBSPACE_ALGORITHM = "no_inflow_invariant_deflation_fixed_point_v3"
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,6 +137,56 @@ def _subspace_leakage(
         return np.zeros((basis.shape[0], 0), dtype=np.complex128)
     action = np.asarray(operator @ basis, dtype=np.complex128)
     return action - basis @ (basis.conj().T @ action)
+
+
+def _verified_no_inflow_block(
+    *,
+    hamiltonian: sp.csr_array,
+    jumps: tuple[sp.csr_array, ...],
+    generator: sp.csr_array,
+    no_inflow: np.ndarray,
+    dark: np.ndarray,
+    tolerance: float,
+) -> np.ndarray:
+    """Find a lower bound that may include internal recycling.
+
+    Resolve the H-invariant part of the no-inflow space by energy. It can
+    contain entire sectors with nonzero jumps. Lock it only when the actual
+    jumps and G preserve it. H-invariance is sufficient together with the
+    other checks, but is *not* required of the remaining fixed point.
+    """
+    if not no_inflow.shape[1]:
+        return no_inflow
+
+    def verified(basis: np.ndarray) -> bool:
+        return all(
+            np.linalg.norm(_subspace_leakage(op, basis)) <= tolerance for op in (*jumps, generator)
+        )
+
+    block = no_inflow.conj().T @ (hamiltonian @ no_inflow)
+    block = 0.5 * (block + block.conj().T)
+    leakage = _subspace_leakage(hamiltonian, no_inflow)
+    candidate = no_inflow @ _largest_h_invariant_subspace_inside_leakage_kernel(
+        leakage=leakage, bad_block=block, tolerance=tolerance
+    )
+    if candidate.shape[1] >= dark.shape[1] and verified(candidate):
+        return candidate
+
+    # The dark prefilter uses J†J. Check amplitudes before locking any
+    # columns, since an unresolved rate can hide a resolved jump.
+    if (
+        np.linalg.norm(dark - no_inflow @ (no_inflow.conj().T @ dark)) <= tolerance
+        and all(np.linalg.norm(jump @ dark) <= tolerance for jump in jumps)
+        and verified(dark)
+    ):
+        return dark
+    constraints = np.vstack([leakage, *(jump @ no_inflow for jump in jumps)])
+    resolved = no_inflow @ _largest_h_invariant_subspace_inside_leakage_kernel(
+        leakage=constraints, bad_block=block, tolerance=tolerance
+    )
+    if not verified(resolved):
+        raise ArithmeticError("Resolved dark block failed the original invariant-space checks.")
+    return resolved
 
 
 def _largest_common_invariant_subspace(
@@ -262,30 +312,15 @@ def diagnose_attractive_subspace(
     target_hamiltonian_invariant = h_target_residual <= tolerance
     target_dark = max_jump_darkness <= tolerance
     locked = dark_basis[:, :0]
-    if target_hamiltonian_invariant and target_dark and dark_basis.shape[1]:
-        # The kernel prefilter uses J†J. Recheck actual amplitudes, target
-        # orthogonality and invariance in the original Hilbert space.
-        residual = max(
-            np.linalg.norm(dark_basis - no_inflow_basis @ (no_inflow_basis.conj().T @ dark_basis)),
-            np.linalg.norm(_subspace_leakage(no_jump_generator, dark_basis)),
-            *(np.linalg.norm(jump @ dark_basis) for jump in jump_matrices),
+    if target_hamiltonian_invariant and target_dark:
+        locked = _verified_no_inflow_block(
+            hamiltonian=hamiltonian_sparse,
+            jumps=jump_matrices,
+            generator=no_jump_generator,
+            no_inflow=no_inflow_basis,
+            dark=dark_basis,
+            tolerance=tolerance,
         )
-        if residual <= tolerance:
-            locked = dark_basis
-        elif no_inflow_basis.shape[1]:
-            # Resolve an inconclusive rate-kernel estimate in the larger
-            # no-inflow space using actual jump amplitudes. Otherwise a
-            # single weak but nonzero jump can hide unrelated spectators.
-            block = no_inflow_basis.conj().T @ (hamiltonian_sparse @ no_inflow_basis)
-            leakage = np.vstack(
-                [
-                    _subspace_leakage(hamiltonian_sparse, no_inflow_basis),
-                    *(jump @ no_inflow_basis for jump in jump_matrices),
-                ]
-            )
-            locked = no_inflow_basis @ _largest_h_invariant_subspace_inside_leakage_kernel(
-                leakage=leakage, bad_block=0.5 * (block + block.conj().T), tolerance=tolerance
-            )
     obstruction_basis, iterations = _largest_common_invariant_subspace(
         initial_basis=no_inflow_basis,
         operators=invariant_operators,
