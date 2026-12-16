@@ -46,11 +46,11 @@ class Stripe:
 
 
 def stripe(length, geometry="square"):
-    """Enumerate the full winding sector, with no momentum projection."""
+    """Full square zero winding or honeycomb fixed cut (1,1), no momentum projection."""
     square = geometry == "square"
-    if not square and (geometry != "honeycomb" or length != 8):
-        raise ValueError("Only the separate 8x4 honeycomb sector is supported")
-    transfer = Transfer(geometry, length, None if square else (-2, -6))
+    if not square and (geometry != "honeycomb" or length not in (4, 8, 12)):
+        raise ValueError("Expected honeycomb fixed-cut strip of length 4, 8 or 12")
+    transfer = Transfer(geometry, length, None if square else (-2, 2 - length))
     basis = {bits: i for i, bits in enumerate(transfer)}
     n = len(basis)
     if n != transfer.size:
@@ -80,7 +80,8 @@ def stripe(length, geometry="square"):
         shell = 6
         witnesses = {}
         (report,) = ranks(geometry, transfer, [shell], witnesses)
-        if report["nullity"] != 2:
+        expected = {4: 1, 8: 2}.get(length)
+        if not report["nullity"] or (expected is not None and report["nullity"] != expected):
             raise ArithmeticError("Unexpected alternative strip kernel")
         columns = witnesses[shell]
         (a, b), (c, d) = masks[0], masks[6]
@@ -91,6 +92,12 @@ def stripe(length, geometry="square"):
         norm = np.sqrt(sum(v * v for v in column.values()))
         for s, amplitude in column.items():
             target[basis[s], j] = amplitude / norm
+    # Independent integer witnesses may overlap. Keep existing orthogonal
+    # columns unchanged, but otherwise form the uniform mixture on their span.
+    if not square and not np.allclose(target.T @ target, np.eye(len(columns)), atol=1e-12, rtol=0):
+        target, triangular = np.linalg.qr(target, mode="reduced")
+        if np.min(abs(np.diag(triangular))) < 1e-12:
+            raise ArithmeticError("Numerically dependent honeycomb kernel witnesses")
     mask = sum(1 << i for i in patch)
     out_bits = sum(int(bit) << i for bit, i in zip(output, patch, strict=True))
     left = np.fromiter((i for s, i in basis.items() if (s & mask) == mask ^ out_bits), np.int32)
@@ -169,10 +176,10 @@ def sample_loss(system, kappa, count, seed, time=1.0):
 
 
 def density_loss(system, kappa):
-    """Small full-sector benchmark on the same four translates."""
+    """Small full-sector benchmark on the same uniform target mixture."""
     if system.length != 4:
         raise ValueError("Full density checks are restricted to 4x4")
-    rho = system.target @ system.target.T / 4
+    rho = system.target @ system.target.T / system.target.shape[1]
     problem = LindbladProblem(hamiltonian=system.driven, jumps=[np.sqrt(kappa) * system.q])
     result = problem.evolve(
         density_matrix_initial=rho,

@@ -163,8 +163,8 @@ def _check_paired_darkness(products, masks, length):
                     raise ArithmeticError("paired face cancellation failed on an exterior")
 
 
-def _link_table(products, length, out):
-    """All reduced one-link matrices are diagonal by the dimer constraint."""
+def product_support(products, length):
+    """Validate four disjoint translates and normalize on their support union."""
     configs = _unpack(itertools.chain.from_iterable(products), length)
     support = len(products[0])
     if np.unique(configs, axis=0).shape[0] != 4 * support:
@@ -176,6 +176,18 @@ def _link_table(products, length, out):
     for sector in model.make_sectors():
         if np.any((2 * configs[:, sector.variable_indices].astype(int) - 1) @ sector.signs):
             raise ArithmeticError("nonzero electric winding in translated support")
+    vectors = np.zeros((len(configs), 4))
+    for i, word in enumerate(products):
+        vectors[i * support : (i + 1) * support, i] = np.asarray(list(word.values())) / np.sqrt(
+            support
+        )
+    return configs, vectors, model
+
+
+def _link_table(products, length, out):
+    """All reduced one-link matrices are diagonal by the dimer constraint."""
+    configs, vectors, model = product_support(products, length)
+    support = len(products[0])
     counts = configs.reshape(4, support, -1).sum(axis=1).T.astype(int)
     table = np.vstack([np.full((1, 4), support), counts])
     pivots = integer_pivots({i: int(c) for i, c in enumerate(row) if c} for row in table)
@@ -183,11 +195,6 @@ def _link_table(products, length, out):
         raise ArithmeticError("translated one-link table lost full column rank")
     out.array(f"square_strip_{length}_link_table", table)
     out.array(f"square_strip_{length}_supports", configs)
-    vectors = np.zeros((len(configs), 4))
-    for i, word in enumerate(products):
-        vectors[i * support : (i + 1) * support, i] = np.asarray(list(word.values())) / np.sqrt(
-            support
-        )
     out.array(f"square_strip_{length}_translates", vectors)
     out.array(f"square_strip_{length}_code", vectors[:, :2])
 
@@ -262,9 +269,8 @@ def _square_channel(out, length, products, masks, model):
     )
 
 
-def square_trial(out, length):
-    """Check exact product evidence separately from a complete sector search."""
-    start = time.perf_counter()
+def square_product_checks(length):
+    """Check all kinetic output rows and paired cancellation on every translate."""
     masks = face_masks("square", length)
     certificate = _periodic_motif()
     repeats = length // 4
@@ -288,6 +294,15 @@ def square_trial(out, length):
         and np.all(active.sum(axis=0) == length * support)
     ):
         raise ArithmeticError("incomplete rank-one Kraus certificate")
+    return vertical, active, resid
+
+
+def square_trial(out, length):
+    """Check exact product evidence separately from a complete sector search."""
+    start = time.perf_counter()
+    masks = face_masks("square", length)
+    vertical, active, resid = square_product_checks(length)
+    support = len(vertical[0])
     out.array(f"square_strip_{length}_active_counts", active)
     rank, model = _link_table(vertical, length, out)
     _square_channel(out, length, vertical, masks, model)
