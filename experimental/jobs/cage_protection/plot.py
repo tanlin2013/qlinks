@@ -227,6 +227,13 @@ def render(directory: Path) -> None:
         _spin_dynamics(directory)
         _spin_codes(directory)
 
+    if (directory / "spin_deformations.json").is_file():
+        if __package__:
+            from .spin_deformation_plots import render as spin_plots
+        else:
+            from spin_deformation_plots import render as spin_plots
+        spin_plots(directory)
+
 
 if __name__ == "__main__":
     import argparse

@@ -112,6 +112,61 @@ def test_real_launcher_mounts_the_same_source_and_names_the_archive(tmp_path):
     assert (tmp_path / "dry.tar.gz").exists()
 
 
+def test_retry_launcher_maps_source_and_leaves_destination_fresh(tmp_path):
+    root = Path(__file__).resolve().parents[2]
+    data = tmp_path / "data"
+    source, destination = data / "original", data / "retry"
+    source.mkdir(parents=True)
+    (source / "manifest.json").write_text("{}")
+    result = subprocess.run(
+        [
+            str(root / "scripts/docker/docker_run_evidence_job.sh"),
+            "cage_protection",
+            "--source-data-dir",
+            str(source),
+            "--data-dir",
+            str(destination),
+        ],
+        cwd=root,
+        env=dict(
+            os.environ,
+            QLINKS_DATA_DIR=str(data),
+            QLINKS_OUTPUT_DIR=str(tmp_path / "output"),
+            QLINKS_DOCKER_DRY_RUN="1",
+        ),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    argv = shlex.split(result.stdout.splitlines()[1])
+    assert (
+        argv[argv.index("--source-data-dir") + 1] == "/workspace/qlinks/experimental/data/original"
+    )
+    assert argv[argv.index("--data-dir") + 1] == "/workspace/qlinks/experimental/data/retry"
+    assert not destination.exists()
+
+
+def test_retry_reports_missing_manifest_on_the_active_data_mount(tmp_path):
+    root = Path(__file__).resolve().parents[2]
+    data = tmp_path / "other-checkout" / "experimental" / "data"
+    result = subprocess.run(
+        [
+            str(root / "scripts/docker/docker_run_evidence_job.sh"),
+            "cage_protection",
+            "--source-data-dir=experimental/data/evidence_jobs/missing",
+        ],
+        cwd=root,
+        env=dict(os.environ, QLINKS_DATA_DIR=str(data), QLINKS_DOCKER_DRY_RUN="1"),
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 2
+    assert str(data / "evidence_jobs/missing/manifest.json") in result.stderr
+    assert "QLINKS_DATA_DIR" in result.stderr
+    assert "docker run" not in result.stdout
+    assert not data.exists()
+
+
 @pytest.mark.integration
 def test_portable_archive_and_no_overwrite(tmp_path):
     path = tmp_path / "small"
