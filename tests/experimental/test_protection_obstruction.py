@@ -91,7 +91,15 @@ def test_full_sector_witnesses_disprove_global_attraction(tmp_path):
     rows = out.rows["obstructions"]
     assert len(rows) == 16
     assert {r["exact_lower_bound"] for r in rows} == {22, 25, 31, 38}
+    expected = {
+        ("square", "single"): (110, 22),
+        ("square", "multi8"): (103, 29),
+        ("honeycomb", "single"): (25, 99),
+        ("honeycomb", "multi4"): (22, 102),
+    }
     for row in rows:
+        key = row["model"], row["case"]
+        assert (row["invariant_obstruction_dimension"], row["adjoint_rank"]) == expected[key]
         assert row["invariant_obstruction_dimension"] >= row["exact_lower_bound"]
         assert row["spectator_target_weight"] < 1e-10
         assert row["adjoint_rank"] + row["invariant_obstruction_dimension"] == row["dimension"]
