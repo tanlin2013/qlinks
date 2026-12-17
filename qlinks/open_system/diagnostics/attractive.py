@@ -14,9 +14,12 @@ from qlinks.open_system._subspace import (
     _orthonormal_column_basis,
     _orthonormal_target_state_matrix,
 )
-from qlinks.open_system.diagnostics.dark import diagnose_common_kernel_h_invariant_sector
+from qlinks.open_system.diagnostics._linalg import (
+    _largest_h_invariant_subspace_inside_leakage_kernel,
+)
+from qlinks.open_system.diagnostics.dark import bad_h_invariant_common_kernel_basis
 
-_ATTRACTIVE_SUBSPACE_ALGORITHM = "no_inflow_common_invariant_fixed_point_v1"
+_ATTRACTIVE_SUBSPACE_ALGORITHM = "no_inflow_invariant_deflation_fixed_point_v3"
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,24 +139,88 @@ def _subspace_leakage(
     return action - basis @ (basis.conj().T @ action)
 
 
+def _verified_no_inflow_block(
+    *,
+    hamiltonian: sp.csr_array,
+    jumps: tuple[sp.csr_array, ...],
+    generator: sp.csr_array,
+    no_inflow: np.ndarray,
+    dark: np.ndarray,
+    tolerance: float,
+) -> np.ndarray:
+    """Find a lower bound that may include internal recycling.
+
+    Resolve the H-invariant part of the no-inflow space by energy. It can
+    contain entire sectors with nonzero jumps. Lock it only when the actual
+    jumps and G preserve it. H-invariance is sufficient together with the
+    other checks, but is *not* required of the remaining fixed point.
+    """
+    if not no_inflow.shape[1]:
+        return no_inflow
+
+    def verified(basis: np.ndarray) -> bool:
+        return all(
+            np.linalg.norm(_subspace_leakage(op, basis)) <= tolerance for op in (*jumps, generator)
+        )
+
+    block = no_inflow.conj().T @ (hamiltonian @ no_inflow)
+    block = 0.5 * (block + block.conj().T)
+    leakage = _subspace_leakage(hamiltonian, no_inflow)
+    candidate = no_inflow @ _largest_h_invariant_subspace_inside_leakage_kernel(
+        leakage=leakage, bad_block=block, tolerance=tolerance
+    )
+    if candidate.shape[1] >= dark.shape[1] and verified(candidate):
+        return candidate
+
+    # The dark prefilter uses J†J. Check amplitudes before locking any
+    # columns, since an unresolved rate can hide a resolved jump.
+    if (
+        np.linalg.norm(dark - no_inflow @ (no_inflow.conj().T @ dark)) <= tolerance
+        and all(np.linalg.norm(jump @ dark) <= tolerance for jump in jumps)
+        and verified(dark)
+    ):
+        return dark
+    constraints = np.vstack([leakage, *(jump @ no_inflow for jump in jumps)])
+    resolved = no_inflow @ _largest_h_invariant_subspace_inside_leakage_kernel(
+        leakage=constraints, bad_block=block, tolerance=tolerance
+    )
+    if not verified(resolved):
+        raise ArithmeticError("Resolved dark block failed the original invariant-space checks.")
+    return resolved
+
+
 def _largest_common_invariant_subspace(
     *,
     initial_basis: np.ndarray,
     operators: tuple[sp.csr_array, ...],
     tolerance: float,
+    locked: np.ndarray,
 ) -> tuple[np.ndarray, int]:
-    basis = _orthonormal_column_basis(initial_basis, tolerance=tolerance)
+    """Keep verified invariant columns throughout the no-inflow iteration.
+
+    If S is invariant and lies in N, each iterate has form S + B. Only B
+    needs testing, but transitions from B into S are allowed. Recomputing
+    ker(leakage) on the full space at each step can amplify floating-point
+    errors and eventually discard even exact dark spectators.
+    """
+    basis = initial_basis
+    if locked.shape[1]:
+        free = _nullspace_basis(locked.conj().T @ basis, tolerance=tolerance)
+        basis = basis @ free
     iterations = 0
     while basis.shape[1] > 0:
         leakage_blocks = [_subspace_leakage(operator, basis) for operator in operators]
+        if locked.shape[1]:
+            for block in leakage_blocks:
+                block -= locked @ (locked.conj().T @ block)
         stacked = np.vstack(leakage_blocks)
         coefficients = _nullspace_basis(stacked, tolerance=tolerance)
         next_basis = _orthonormal_column_basis(basis @ coefficients, tolerance=tolerance)
         iterations += 1
         if next_basis.shape[1] == basis.shape[1]:
-            return next_basis, iterations
+            break
         basis = next_basis
-    return basis, iterations
+    return np.column_stack((locked, basis)), iterations
 
 
 def diagnose_attractive_subspace(
@@ -236,10 +303,29 @@ def diagnose_attractive_subspace(
         rate_operator = rate_operator + jump.conj().T @ jump
     no_jump_generator = ((-1.0j) * hamiltonian_sparse - 0.5 * rate_operator).tocsr()
     invariant_operators = (*jump_matrices, no_jump_generator)
+    dark_basis = bad_h_invariant_common_kernel_basis(
+        hamiltonian=hamiltonian_sparse,
+        jumps=jump_matrices,
+        target_states=target,
+        kernel_tolerance=tolerance,
+    )
+    target_hamiltonian_invariant = h_target_residual <= tolerance
+    target_dark = max_jump_darkness <= tolerance
+    locked = dark_basis[:, :0]
+    if target_hamiltonian_invariant and target_dark:
+        locked = _verified_no_inflow_block(
+            hamiltonian=hamiltonian_sparse,
+            jumps=jump_matrices,
+            generator=no_jump_generator,
+            no_inflow=no_inflow_basis,
+            dark=dark_basis,
+            tolerance=tolerance,
+        )
     obstruction_basis, iterations = _largest_common_invariant_subspace(
         initial_basis=no_inflow_basis,
         operators=invariant_operators,
         tolerance=tolerance,
+        locked=locked,
     )
 
     jump_invariance_residuals = tuple(
@@ -255,15 +341,6 @@ def diagnose_attractive_subspace(
         dim=dim,
         tolerance=tolerance,
     )
-    old_report = diagnose_common_kernel_h_invariant_sector(
-        hamiltonian=hamiltonian_sparse,
-        jumps=jump_matrices,
-        target_states=target,
-        kernel_tolerance=tolerance,
-    )
-
-    target_hamiltonian_invariant = h_target_residual <= tolerance
-    target_dark = max_jump_darkness <= tolerance
     obstruction_free = obstruction_basis.shape[1] == 0
     certified = target_hamiltonian_invariant and target_dark and obstruction_free
 
@@ -285,7 +362,7 @@ def diagnose_attractive_subspace(
         no_jump_generator_invariance_residual=generator_residual,
         max_invariant_obstruction_residual=max_obstruction_residual,
         common_jump_kernel_dimension=int(common_kernel.shape[1]),
-        old_h_invariant_kernel_dimension=int(old_report.bad_h_invariant_kernel_dimension),
+        old_h_invariant_kernel_dimension=int(dark_basis.shape[1]),
         target_hamiltonian_invariant=target_hamiltonian_invariant,
         target_dark=target_dark,
         obstruction_free=obstruction_free,
